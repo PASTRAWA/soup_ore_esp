@@ -1,0 +1,23 @@
+# Derleme ve paket ciktilari
+dist/
+client/build/
+client/MANIFEST.tmp
+*.class
+*.exe
+*.zip
+
+# Yerel toolchain (w64devkit vb.)
+tools/
+
+# Loglar, teshis raporlari ve gecici dosyalar
+*.log
+teshis-raporu.txt
+scan/hedef.txt
+mapping.txt
+
+# IDE / OS dosyalari
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+desktop.ini
