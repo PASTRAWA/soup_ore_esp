@@ -1,5 +1,4 @@
-# #ACTIVETURKS
-
+# soup_ore_esp
 Minecraft 1.8.9 (`sonoyuncuclient.exe`) için harici ore ESP. Oyuna DLL/agent enjekte etmez; bellek okur ve şeffaf overlay çizer.
 
 ## Yapı
