@@ -19,7 +19,11 @@ public final class EspState {
     public volatile double maxDistance = 64;
     public volatile boolean showRadar = true;
     public volatile boolean showEsp = true;
+    public volatile boolean showTracers = true;
+    public volatile boolean groupVeins = true;
     public volatile boolean revealAlert = false;
+    public volatile int monitorHz = detectDefaultHz();
+    public volatile int actualFps;
     public volatile String alertText;
     public volatile int alertRgb = 0x00FFFF;
     public volatile long alertUntilMs;
@@ -37,6 +41,16 @@ public final class EspState {
         double f = sens * 0.6 + 0.2;
         double f1 = f * f * f * 8.0;
         return f1 * 0.15;
+    }
+
+    private static int detectDefaultHz() {
+        try {
+            int hz = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getDefaultScreenDevice().getDisplayMode().getRefreshRate();
+            return (hz >= 30 && hz <= 500) ? hz : 60;
+        } catch (Throwable t) {
+            return 60;
+        }
     }
 
     public static double normalizeYaw(double y) {
@@ -67,6 +81,13 @@ public final class EspState {
 
     public void setAllOres(boolean on) {
         enabledIds = on ? allIds() : new java.util.HashSet<>();
+    }
+
+    public void setValuablePreset() {
+        java.util.Set<Integer> next = new java.util.HashSet<>();
+        next.add(56); next.add(14); next.add(129);
+        next.add(11); next.add(52); next.add(54);
+        enabledIds = next;
     }
 
     /** Okunan ore hit'leri. */
@@ -114,6 +135,8 @@ public final class EspState {
             case 129: return 1;     // zümrüt
             case 14: return 2;      // altın
             case 11: return 2;      // lav gölü (Y<=16)
+            case 52: return 2;      // spawner
+            case 54: return 2;      // sandık (Y<=55)
             default: return 3;
         }
     }

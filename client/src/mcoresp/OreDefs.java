@@ -20,6 +20,8 @@ public final class OreDefs {
             new OreDef(14,  "Altın",           0xFFD700),
             new OreDef(129, "Zümrüt",          0x00CC44),
             new OreDef(11,  "Lav Gölü (Y≤16)", 0xFF6600),
+            new OreDef(52,  "Spawner",         0xAA44FF),
+            new OreDef(54,  "Sandık (Y≤55)",   0xD28E3B),
             new OreDef(15,  "Demir",           0xD8AF93),
             new OreDef(16,  "Kömür",           0x404040),
             new OreDef(73,  "Kızıltaş",        0xFF2222),
@@ -33,6 +35,7 @@ public final class OreDefs {
         // Parlayan kızıltaş (74) -> Kızıltaş (73) ile aynı tanımı paylaşsın
         MAP.put(74, MAP.get(73));
         MAP.put(10, MAP.get(11));
+        MAP.put(146, MAP.get(54));
     }
 
     public static OreDef byId(int id) {

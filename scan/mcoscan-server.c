@@ -41,47 +41,24 @@ static int is_ore(int id) {
 }
 
 /*
- * Spigot Anti-Xray (EngineMode 2) filtrelemesi:
- * Sunucu, oyuncunun gormedigi (6 yuzunden hicbiri hava/seffaf bloga komsu olmayan)
- * tas bloklarini sahte maden ID'leriyle (14,15,16,21,48,49,56,73,74,82,129) degistirir.
- * Gercek madenler magara, tunel, su, lav, mesale gibi seffaf/acik bloklara komsudur.
+ * Spigot Anti-Xray (EngineMode 2) siki seffaf blok filtresi:
+ * Yaprak/buz/kar/merdiven/yarim-blok gibi sunucunun kapali sayabildigi bloklari
+ * disarida birakarak sahte maden sizintisini onler; sadece gercek bosluk/sivi/ray/mesale
+ * gibi sunucunun acik biraktigi bloklara komsu madenleri gecer.
  */
 static int is_transparent_block(int id) {
     switch (id) {
-    case 0:          /* Air */
-    case 6:          /* Sapling */
-    case 8: case 9:  /* Water */
-    case 10: case 11:/* Lava */
-    case 18: case 161: /* Leaves */
+    case 0:                     /* Air */
+    case 8: case 9:             /* Water */
+    case 10: case 11:           /* Lava */
     case 20: case 95: case 102: case 160: /* Glass / Panes */
-    case 26:         /* Bed */
-    case 27: case 28: case 66: case 157: /* Rails */
-    case 30:         /* Cobweb */
-    case 31: case 32: case 37: case 38: case 39: case 40: case 175: /* Plants / Mushrooms */
-    case 34: case 36: /* Piston head / extension */
-    case 44: case 126: case 182: /* Single slabs */
-    case 50:         /* Torch */
-    case 51:         /* Fire */
-    case 52:         /* Spawner */
-    case 53: case 67: case 108: case 109: case 114: case 128:
-    case 134: case 135: case 136: case 156: case 163: case 164: case 180: /* Stairs */
-    case 54: case 130: case 146: /* Chests */
-    case 55: case 69: case 70: case 72: case 75: case 76: case 77:
-    case 93: case 94: case 131: case 132: case 143: case 147: case 148:
-    case 149: case 150: case 151: case 154: /* Redstone components */
-    case 59: case 81: case 83: case 104: case 105: case 115: case 127: case 141: case 142: /* Crops */
-    case 63: case 64: case 65: case 68: case 71: case 96: case 167:
-    case 193: case 194: case 195: case 196: case 197: /* Doors / Ladders / Signs / Trapdoors */
-    case 78:         /* Snow layer */
-    case 79:         /* Ice */
-    case 85: case 101: case 107: case 113: case 139:
-    case 183: case 184: case 185: case 186: case 187:
-    case 188: case 189: case 190: case 191: case 192: /* Fences / Bars / Walls */
-    case 90: case 119: /* Portals */
-    case 92: case 116: case 117: case 118: case 120: case 122:
-    case 138: case 140: case 144: case 145: case 165: case 166: case 171: case 176: case 177: case 178: /* Misc */
-    case 106:        /* Vines */
-    case 111:        /* Lily pad */
+    case 27: case 28: case 66: case 157:  /* Rails (mineshaft) */
+    case 30:                    /* Cobweb */
+    case 50:                    /* Torch */
+    case 51:                    /* Fire */
+    case 52:                    /* Spawner */
+    case 65:                    /* Ladder */
+    case 90: case 119:          /* Portals */
         return 1;
     default:
         return 0;
@@ -682,10 +659,24 @@ static void scan_chunks_to_map(ChunkData *cds, int cdN, MapOut *mo, int *rawOreO
                         if (ly > lavaMaxY) lavaMaxY = ly;
                     }
                 }
+                int wy = sj * 16 + ((di >> 8) & 15);
+                if (bid == 52 || ((bid == 54 || bid == 146) && wy <= 55)) {
+                    if (mo->oreN >= oreCap) {
+                        oreCap *= 2;
+                        mo->ores = (OreHit *)realloc(mo->ores, (size_t)oreCap * sizeof(OreHit));
+                    }
+                    mo->ores[mo->oreN].bx = c->cx * 16 + (di & 15);
+                    mo->ores[mo->oreN].by = wy;
+                    mo->ores[mo->oreN].bz = c->cz * 16 + ((di >> 4) & 15);
+                    mo->ores[mo->oreN].id = (bid == 146) ? 54 : bid;
+                    mo->oreN++;
+                    ck->oreN++;
+                    ck->nNz++;
+                    continue;
+                }
                 int oidx = ore_idx(bid);
                 if (oidx < 0) continue;
                 rawOreTotal++;
-                int wy = sj * 16 + ((di >> 8) & 15);
                 if (dr) {
                     dr->rawCnt[oidx]++;
                     if (wy <= 16) dr->lowRawCnt[oidx]++;

@@ -70,7 +70,8 @@ public final class CompanionClient {
                                 new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
                     }
                     state.status = "sunucu bağlı";
-                    int tick = 0;
+                    long lastGetNs = System.nanoTime();
+                    long nextTickNs = lastGetNs;
                     send("get");
                     while (running) {
                         String line = in.readLine();
@@ -78,11 +79,25 @@ public final class CompanionClient {
                         parse(line);
                         Runnable cb = state.onCameraChange;
                         if (cb != null) cb.run();
-                        tick++;
-                        if (tick % 10 == 0) {
+
+                        int hz = Math.max(30, Math.min(500, state.monitorHz));
+                        long stepNs = 1_000_000_000L / hz;
+                        nextTickNs += stepNs;
+                        long now = System.nanoTime();
+                        long remNs = nextTickNs - now;
+                        if (remNs > 500_000L) {
+                            if (remNs > stepNs * 2) nextTickNs = now;
+                            else java.util.concurrent.locks.LockSupport.parkNanos(remNs);
+                        } else if (remNs < -stepNs * 2) {
+                            nextTickNs = now;
+                        }
+                        if (Thread.currentThread().isInterrupted()) return;
+
+                        now = System.nanoTime();
+                        if (now - lastGetNs >= 150_000_000L) {
+                            lastGetNs = now;
                             send("get");
                         } else {
-                            try { Thread.sleep(14); } catch (InterruptedException ie) { return; }
                             send("pos");
                         }
                     }
