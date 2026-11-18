@@ -1,6 +1,6 @@
 # soup_ore_esp
 
-External Ore & Underground Structure ESP overlay (`#ACTIVETURKS`) for Minecraft 1.8.9 (`sonoyuncuclient.exe`).  
+External Ore & Underground Structure ESP overlay (`#ACTIVETURKS`) for Minecraft 1.8.9 (`soclient.exe`).  
 Does not inject any DLLs or Java agents into the game process — reads memory passively via Win32 `ReadProcessMemory` and renders a transparent click-through overlay synchronized to your monitor's refresh rate.
 
 ## Demo
@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/45a64e61-a61a-4a97-9802-f3256f5381ab
    ```powershell
    powershell -ExecutionPolicy Bypass -File build.ps1
    ```
-2. Start Minecraft (`sonoyuncuclient.exe`), then run `dist\ACTIVETURKS\ACTIVETURKS.exe` (or start `dist\mcoscan-server.exe` followed by `dist\run-client.bat`).
+2. Start Minecraft (`soclient.exe`), then run `dist\ACTIVETURKS\ACTIVETURKS.exe` (or start `dist\mcoscan-server.exe` followed by `dist\run-client.bat`).
 3. Use Windowed, Borderless, or Windows Fullscreen Optimizations mode so the external DWM layered overlay stays on top.
 4. Press `INSERT` in-game to open the menu (`↑↓` select, `←→` / `ENTER` toggle or adjust, `INSERT` or `ESC` close).
 
