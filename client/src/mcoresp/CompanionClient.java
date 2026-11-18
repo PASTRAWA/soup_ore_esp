@@ -11,9 +11,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * mcoscan-server'a (127.0.0.1:24680) bağlanır.
- * - "pos": ~60 FPS'te doğrudan Minecraft RenderManager'dan (px, py, pz, yaw, pitch) okur.
- * - "get": Periyodik olarak (~400 ms'de bir) mağara maden listesini günceller.
+ * Connects to mcoscan-server (127.0.0.1:24680).
+ * - "pos": reads (px, py, pz, yaw, pitch) directly from Minecraft RenderManager at monitorHz.
+ * - "get": periodically (~150 ms) refreshes the ore/structure list.
  */
 public final class CompanionClient {
 
@@ -60,7 +60,7 @@ public final class CompanionClient {
     private void loop() {
         while (running) {
             try {
-                state.status = "sunucuya bağlanılıyor (:" + port + ")...";
+                state.status = "connecting to server (:" + port + ")...";
                 try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), port)) {
                     sock.setTcpNoDelay(true);
                     BufferedReader in = new BufferedReader(
@@ -69,7 +69,7 @@ public final class CompanionClient {
                         writer = new BufferedWriter(
                                 new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
                     }
-                    state.status = "sunucu bağlı";
+                    state.status = "server connected";
                     long lastGetNs = System.nanoTime();
                     long nextTickNs = lastGetNs;
                     send("get");
@@ -103,7 +103,7 @@ public final class CompanionClient {
                     }
                 }
             } catch (Exception e) {
-                state.status = "sunucu yeniden bağlanıyor...";
+                state.status = "reconnecting to server...";
             }
             synchronized (this) { writer = null; }
             try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
@@ -120,7 +120,7 @@ public final class CompanionClient {
             Object ok = m.get("ok");
             if (!Boolean.TRUE.equals(ok)) {
                 Object st = m.get("st");
-                state.status = "sunucu: " + st;
+                state.status = "server: " + st;
                 return;
             }
 
@@ -157,18 +157,18 @@ public final class CompanionClient {
                 }
                 state.ores = list;
                 checkRevealAlert(list);
-                StringBuilder sb = new StringBuilder("aktif | maden: ").append(list.size());
+                StringBuilder sb = new StringBuilder("active | ores: ").append(list.size());
                 Object d = m.get("d");
                 if (d instanceof List) {
                     List<Object> dv = (List<Object>) d;
                     if (dv.size() >= 3)
                         sb.append(" | ch:").append(dv.get(0)).append(" ebs:").append(dv.get(1))
-                          .append(" top:").append(dv.get(2));
+                          .append(" tot:").append(dv.get(2));
                 }
                 state.status = sb.toString();
             }
         } catch (Exception e) {
-            state.status = "parse hatası: " + e.getMessage();
+            state.status = "parse error: " + e.getMessage();
         }
     }
 
@@ -208,8 +208,8 @@ public final class CompanionClient {
         }
         if (bestNew != null) {
             double dist = Math.sqrt(bestDist2);
-            state.alertText = String.format("[!] YENİ %s AÇILDI (%.1fm) @ %d, %d, %d",
-                    bestNew.def.name.toUpperCase(), dist,
+            state.alertText = String.format(java.util.Locale.US, "[!] NEW %s REVEALED (%.1fm) @ %d, %d, %d",
+                    bestNew.def.name.toUpperCase(java.util.Locale.ROOT), dist,
                     (int) Math.floor(bestNew.x), (int) Math.floor(bestNew.y), (int) Math.floor(bestNew.z));
             state.alertRgb = bestNew.def.rgb;
             state.alertUntilMs = System.currentTimeMillis() + 4500L;

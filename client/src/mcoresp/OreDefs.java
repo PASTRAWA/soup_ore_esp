@@ -1,6 +1,6 @@
 package mcoresp;
 
-/** Ore block id'leri (1.8.9 legacy id) + renkler. */
+/** Ore block IDs (1.8.9 legacy IDs) and display colors. */
 public final class OreDefs {
 
     public static final class OreDef {
@@ -16,23 +16,23 @@ public final class OreDefs {
     }
 
     public static final OreDef[] ALL = {
-            new OreDef(56,  "Elmas",           0x00FFFF),
-            new OreDef(14,  "Altın",           0xFFD700),
-            new OreDef(129, "Zümrüt",          0x00CC44),
-            new OreDef(11,  "Lav Gölü (Y≤16)", 0xFF6600),
+            new OreDef(56,  "Diamond",         0x00FFFF),
+            new OreDef(14,  "Gold",            0xFFD700),
+            new OreDef(129, "Emerald",         0x00CC44),
+            new OreDef(11,  "Lava Lake (Y≤16)",0xFF6600),
             new OreDef(52,  "Spawner",         0xAA44FF),
-            new OreDef(54,  "Sandık (Y≤55)",   0xD28E3B),
-            new OreDef(15,  "Demir",           0xD8AF93),
-            new OreDef(16,  "Kömür",           0x404040),
-            new OreDef(73,  "Kızıltaş",        0xFF2222),
+            new OreDef(54,  "Chest (Y≤55)",    0xD28E3B),
+            new OreDef(15,  "Iron",            0xD8AF93),
+            new OreDef(16,  "Coal",            0x404040),
+            new OreDef(73,  "Redstone",        0xFF2222),
             new OreDef(21,  "Lapis",           0x1A4CBB),
-            new OreDef(153, "Kuvars",          0xE6D9D1),
+            new OreDef(153, "Quartz",          0xE6D9D1),
     };
 
     private static final java.util.HashMap<Integer, OreDef> MAP = new java.util.HashMap<>();
     static {
         for (OreDef o : ALL) MAP.put(o.id, o);
-        // Parlayan kızıltaş (74) -> Kızıltaş (73) ile aynı tanımı paylaşsın
+        // Lit redstone ore (74) shares the same definition as redstone ore (73)
         MAP.put(74, MAP.get(73));
         MAP.put(10, MAP.get(11));
         MAP.put(146, MAP.get(54));

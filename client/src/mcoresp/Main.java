@@ -3,8 +3,8 @@ package mcoresp;
 import java.util.Scanner;
 
 /**
- * #ACTIVETURKS client — mcoscan-server'a bağlanır, MC penceresine overlay çizer.
- * Kullanım: dist\run-client.bat (mcoscan-server.exe önceden çalışıyor olmalı)
+ * #ACTIVETURKS client — connects to mcoscan-server and renders the MC overlay.
+ * Usage: dist\run-client.bat (mcoscan-server.exe must already be running)
  */
 public final class Main {
 
@@ -17,9 +17,9 @@ public final class Main {
         System.out.println("==================================================");
         System.out.println("   #ACTIVETURKS — Minecraft 1.8.9 Ore ESP");
         System.out.println("==================================================");
-        System.out.println("Dikkat: yalnızca kendi dünyalarında/sunucularında test için.");
-        System.out.println("Oyun içi menü: INSERT (↑↓ seç, ←→/ENTER değiştir)");
-        System.out.println("Komutlar: esp | radar | fov N | scale N | status | quit");
+        System.out.println("Notice: for testing and educational use on your own worlds/servers only.");
+        System.out.println("In-game menu: INSERT (↑↓ select, ←→/ENTER toggle)");
+        System.out.println("Commands: esp | radar | fov N | scale N | status | quit");
 
         EspState state = new EspState();
         CompanionClient client = new CompanionClient(state);
@@ -37,17 +37,17 @@ public final class Main {
                 break;
             } else if (cmd.equals("esp")) {
                 state.showEsp = !state.showEsp;
-                System.out.println("ESP = " + (state.showEsp ? "AÇIK" : "KAPALI"));
+                System.out.println("ESP = " + (state.showEsp ? "ON" : "OFF"));
             } else if (cmd.equals("radar")) {
                 state.showRadar = !state.showRadar;
-                System.out.println("radar = " + (state.showRadar ? "AÇIK" : "KAPALI"));
+                System.out.println("radar = " + (state.showRadar ? "ON" : "OFF"));
             } else if (cmd.equals("status")) {
                 System.out.printf("status: %s | pos: (%.2f, %.2f, %.2f) yaw: %.1f pitch: %.1f%n",
                         state.status, state.px, state.py, state.pz, state.yaw, state.pitch);
             } else if (p.length == 2 && (cmd.equals("fov") || cmd.equals("scale"))) {
                 double n;
                 try { n = Double.parseDouble(p[1].replace(',', '.')); }
-                catch (NumberFormatException e) { System.out.println("sayı geçersiz"); continue; }
+                catch (NumberFormatException e) { System.out.println("invalid number"); continue; }
                 if (cmd.equals("fov")) {
                     state.fovDegrees = Math.max(30, Math.min(110, n));
                     System.out.println("fov = " + state.fovDegrees);
@@ -56,14 +56,14 @@ public final class Main {
                     System.out.println("scale = " + state.radarScale);
                 }
             } else {
-                System.out.println("bilinmeyen komut");
+                System.out.println("unknown command");
             }
         }
         if (quit) {
             client.stop();
             System.exit(0);
         }
-        // konsolsuz (uygulama) modda stdin biter; program menüden kapatılana kadar çalışmaya devam eder
+        // In windowless app mode stdin ends immediately; keep running until exited via menu
         try { Thread.sleep(Long.MAX_VALUE); } catch (InterruptedException ignore) { }
     }
 

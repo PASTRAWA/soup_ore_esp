@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Küçük, bağımsız JSON parser — sadece agent'in ürettiği yapıyı çözmek için.
- * Dönüş: Map / List / String / Double / Long / Boolean / null.
+ * Minimal standalone JSON parser for scanner server responses.
+ * Returns: Map / List / String / Double / Long / Boolean / null.
  */
 public final class Json {
 
@@ -28,13 +28,13 @@ public final class Json {
     }
 
     private char peek() {
-        if (i >= s.length()) throw new IllegalStateException("json: beklenmedik son");
+        if (i >= s.length()) throw new IllegalStateException("json: unexpected end");
         return s.charAt(i);
     }
 
     private void expect(char c) {
         if (i >= s.length() || s.charAt(i) != c)
-            throw new IllegalStateException("json: '" + c + "' beklenir, gelen: " + (i < s.length() ? String.valueOf(s.charAt(i)) : "EOF"));
+            throw new IllegalStateException("json: expected '" + c + "', got: " + (i < s.length() ? String.valueOf(s.charAt(i)) : "EOF"));
         i++;
     }
 
@@ -66,7 +66,7 @@ public final class Json {
             ws();
             char c = s.charAt(i++);
             if (c == '}') break;
-            if (c != ',') throw new IllegalStateException("json: ',' veya '}' beklenir");
+            if (c != ',') throw new IllegalStateException("json: expected ',' or '}'");
         }
         return m;
     }
@@ -81,7 +81,7 @@ public final class Json {
             ws();
             char c = s.charAt(i++);
             if (c == ']') break;
-            if (c != ',') throw new IllegalStateException("json: ',' veya ']' beklenir");
+            if (c != ',') throw new IllegalStateException("json: expected ',' or ']'");
         }
         return l;
     }

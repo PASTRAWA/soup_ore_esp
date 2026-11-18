@@ -1,4 +1,4 @@
-# Derleme ve paket ciktilari
+# Build and package outputs
 dist/
 client/build/
 client/MANIFEST.tmp
@@ -6,16 +6,17 @@ client/MANIFEST.tmp
 *.exe
 *.zip
 
-# Yerel toolchain (w64devkit vb.)
+# Local toolchain (w64devkit, etc.)
 tools/
 
-# Loglar, teshis raporlari ve gecici dosyalar
+# Logs, diagnostic reports, and temporary files
 *.log
 teshis-raporu.txt
+diag-report.txt
 scan/hedef.txt
 mapping.txt
 
-# IDE / OS dosyalari
+# IDE / OS files
 .idea/
 .vscode/
 *.iml

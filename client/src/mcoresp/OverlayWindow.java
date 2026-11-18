@@ -28,14 +28,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * MC penceresinin üstüne binen transparan, tık-geçirmez (JNA), her zaman üstte
- * olan overlay. İki katman:
- * 1) Tam ekran 3D perspektif + near-plane kırpmalı (zNear=0.08) ore ESP kutuları
- * 2) Sağ alt köşede 2D radar + maden lejantı
+ * Transparent, click-through (JNA), always-on-top overlay rendered over the Minecraft window.
+ * Two layers:
+ * 1) Fullscreen 3D perspective ore ESP boxes with near-plane clipping (zNear=0.08), vein clustering, and tracers
+ * 2) 2D rotating minimap radar and legend in the bottom-right corner
  *
- * Kamera açıları (yaw/pitch) ve oyuncu konumu (px/py/pz) doğrudan Minecraft'ın
- * RenderManager nesnesinden 60 FPS'te okunur; menü/envanter açıkken imleç oynasa
- * bile kutular asla kaymaz ve madenlere yaklaştıkça gerçek 3D perspektifle büyür.
+ * Camera angles (yaw/pitch) and player coordinates (px/py/pz) are read from Minecraft's
+ * RenderManager singleton synced to the monitor's refresh rate so boxes never drift when menus open.
  */
 public final class OverlayWindow extends JPanel {
 
@@ -70,7 +69,7 @@ public final class OverlayWindow extends JPanel {
     private static final int SWP_SHOWWINDOW = 0x0040;
     private static final WinDef.HWND HWND_TOPMOST = new WinDef.HWND(Pointer.createConstant(-1));
 
-    /** User32.INSTANCE'da olmayan küçük user32 parçası. */
+    /** Extra user32 exports missing from JNA's default User32.INSTANCE. */
     private interface U32Ext extends com.sun.jna.Library {
         U32Ext I = com.sun.jna.Native.load("user32", U32Ext.class,
                 com.sun.jna.win32.W32APIOptions.UNICODE_OPTIONS);
@@ -81,7 +80,7 @@ public final class OverlayWindow extends JPanel {
                              int X, int Y, int cx, int cy, int uFlags);
     }
 
-    /** Windows zamanlayıcı çözünürlüğünü 1 ms'ye indirir (144/165/240 Hz akıcılığı için). */
+    /** Lowers Windows timer resolution to 1 ms for smooth 144/165/240 Hz pacing. */
     private interface Winmm extends com.sun.jna.Library {
         Winmm I = com.sun.jna.Native.load("winmm", Winmm.class);
         int timeBeginPeriod(int uPeriod);
@@ -150,7 +149,7 @@ public final class OverlayWindow extends JPanel {
         }
     }
 
-    // ---- oyun içi menü (INSERT aç/kapa, ↑↓ seç, ←→/ENTER değiştir) ----
+    // ---- in-game menu (INSERT open/close, ↑↓ select, ←→/ENTER change) ----
     private boolean menuOpen;
     private int menuSel;
     private final boolean[] keyPrev = new boolean[256];
@@ -237,9 +236,9 @@ public final class OverlayWindow extends JPanel {
         g2.drawRoundRect(x, y, w, h, 8, 8);
         g2.setFont(HUD_FONT);
         g2.setColor(Color.WHITE);
-        g2.drawString("#ACTIVETURKS Menü [INSERT/ESC]", x + 10, y + 15);
+        g2.drawString("#ACTIVETURKS Menu [INSERT/ESC]", x + 10, y + 15);
         g2.setColor(new Color(170, 190, 210));
-        g2.drawString("↑↓ seç   ←→/ENTER değiştir", x + 10, y + 15 + rowH - 3);
+        g2.drawString("↑↓ select   ←→/ENTER change", x + 10, y + 15 + rowH - 3);
         int ry = y + 2 * rowH + 2;
         for (int i = 0; i < menuItemCount(); i++) {
             String text; Color c = Color.WHITE;
@@ -249,26 +248,26 @@ public final class OverlayWindow extends JPanel {
                 text = (on ? "[X] " : "[ ] ") + d.name;
                 c = on ? colorOf(d.rgb) : new Color(130, 130, 140);
             } else if (i == ores) {
-                text = "Görüş Mesafesi: " + (int) state.maxDistance;
+                text = "View Distance: " + (int) state.maxDistance;
             } else if (i == ores + 1) {
                 text = "FOV: " + (int) state.fovDegrees;
             } else if (i == ores + 2) {
-                text = "Radar: " + (state.showRadar ? "AÇIK" : "KAPALI");
+                text = "Radar: " + (state.showRadar ? "ON" : "OFF");
             } else if (i == ores + 3) {
-                text = String.format(java.util.Locale.US, "Radar Ölçeği: %.1fx", state.radarScale);
+                text = String.format(java.util.Locale.US, "Radar Scale: %.1fx", state.radarScale);
             } else if (i == ores + 4) {
-                text = "Tracer Çizgisi: " + (state.showTracers ? "AÇIK" : "KAPALI");
+                text = "Tracers: " + (state.showTracers ? "ON" : "OFF");
             } else if (i == ores + 5) {
-                text = "Damar Gruplama: " + (state.groupVeins ? "AÇIK" : "KAPALI");
+                text = "Vein Clustering: " + (state.groupVeins ? "ON" : "OFF");
             } else if (i == ores + 6) {
-                text = "Uyarı Sesi: " + (state.revealAlert ? "AÇIK" : "KAPALI");
+                text = "Alert Sound: " + (state.revealAlert ? "ON" : "OFF");
             } else if (i == ores + 7) {
-                text = "Sadece Değerliler (ENTER)";
+                text = "Valuables Only (ENTER)";
                 c = new Color(120, 235, 255);
             } else if (i == ores + 8) {
-                text = "Hepsini aç/kapat";
+                text = "Toggle All";
             } else {
-                text = "Programı kapat (ENTER)";
+                text = "Exit (ENTER)";
                 c = new Color(255, 120, 120);
             }
             if (i == menuSel) {
@@ -316,14 +315,14 @@ public final class OverlayWindow extends JPanel {
             return;
         }
         if (rect == null) {
-            if (trackDebugCount++ < 5) System.out.println("[overlay] Minecraft penceresi bulunamadi");
+            if (trackDebugCount++ < 5) System.out.println("[overlay] Minecraft window not found");
             if (frame.isVisible()) frame.setVisible(false);
             return;
         }
         final int x = rect[0], y = rect[1], w = rect[2] - rect[0], h = rect[3] - rect[1];
         detectMonitorHz(x + w / 2, y + h / 2);
         if (trackDebugCount++ < 5)
-            System.out.printf("[overlay] hedef pencere bounds=%d,%d %dx%d (%dHz)%n", x, y, w, h, state.monitorHz);
+            System.out.printf("[overlay] target window bounds=%d,%d %dx%d (%dHz)%n", x, y, w, h, state.monitorHz);
         if (frame.getX() != x || frame.getY() != y || frame.getWidth() != w || frame.getHeight() != h) {
             frame.setBounds(x, y, w, h);
         }
@@ -353,7 +352,7 @@ public final class OverlayWindow extends JPanel {
                     | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             User32.INSTANCE.SetWindowLong(hWnd, WinUser.GWL_EXSTYLE, exStyle);
         } catch (Throwable t) {
-            System.out.println("[overlay] click-through uygulanamadı: " + t);
+            System.out.println("[overlay] click-through failed: " + t);
         }
     }
 
@@ -427,7 +426,7 @@ public final class OverlayWindow extends JPanel {
         return java.util.Arrays.copyOf(buf, copied);
     }
 
-    // ---- çizim ----
+    // ---- rendering ----
 
     @Override
     protected void paintComponent(Graphics g) {
@@ -454,16 +453,16 @@ public final class OverlayWindow extends JPanel {
             if (state.showRadar) drawRadar(g2, visible);
             if (menuOpen) drawMenu(g2);
         } catch (Exception e) {
-            System.out.println("[overlay] paint hatası: " + e);
+            System.out.println("[overlay] paint error: " + e);
         }
     }
 
     private static String facingName(double yaw) {
         double y = EspState.normalizeYaw(yaw);
-        if (y >= -45 && y < 45) return "Güney (+Z)";
-        if (y >= 45 && y < 135) return "Batı (-X)";
-        if (y >= -135 && y < -45) return "Doğu (+X)";
-        return "Kuzey (-Z)";
+        if (y >= -45 && y < 45) return "South (+Z)";
+        if (y >= 45 && y < 135) return "West (-X)";
+        if (y >= -135 && y < -45) return "East (+X)";
+        return "North (-Z)";
     }
 
     private void drawHud(Graphics2D g2, int visCount) {
@@ -483,11 +482,11 @@ public final class OverlayWindow extends JPanel {
         String yHint = "";
         if (state.hasPos && state.py <= 60.0) {
             int iy = (int) Math.floor(state.py);
-            if (iy >= 9 && iy <= 13) yHint = " [Elmas Katı]";
+            if (iy >= 9 && iy <= 13) yHint = " [Diamond Level]";
             else if (iy > 13) yHint = " [Y11:-" + (iy - 11) + "]";
         }
         String info = String.format(
-                "#ACTIVETURKS | X:%.1f Y:%.1f%s Z:%.1f | %s | %d/%dHz | Görünen:%d/%d (Elmas:%d Altın:%d Lav:%d Spw:%d Demir:%d)",
+                "#ACTIVETURKS | X:%.1f Y:%.1f%s Z:%.1f | %s | %d/%dHz | Visible:%d/%d (Dia:%d Gold:%d Lava:%d Spw:%d Iron:%d)",
                 state.px, state.py, yHint, state.pz, facingName(state.yaw),
                 state.actualFps, state.monitorHz,
                 visCount, all.size(), cDia, cGold, cLava, cSpw, cIron);
@@ -630,10 +629,10 @@ public final class OverlayWindow extends JPanel {
         double cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
         double cosP = Math.cos(pitchRad), sinP = Math.sin(pitchRad);
 
-        // MC 1.8.9 kamera eksenleri: yaw 0 = +Z (güney), +90 = -X (batı); pitch pozitif = aşağı bakış
-        double fx = -sinY * cosP, fy = -sinP, fz = cosY * cosP;   // ileri (camZ)
-        double rx = -cosY, rz = -sinY;                            // sağ   (camX)
-        double ux = -sinY * sinP, uy = cosP, uz = cosY * sinP;    // yukarı (camY)
+        // MC 1.8.9 camera axes: yaw 0 = +Z (south), +90 = -X (west); positive pitch = looking down
+        double fx = -sinY * cosP, fy = -sinP, fz = cosY * cosP;   // forward (camZ)
+        double rx = -cosY, rz = -sinY;                            // right   (camX)
+        double ux = -sinY * sinP, uy = cosP, uz = cosY * sinP;    // up      (camY)
 
         double fovY = Math.PI * clamp(state.fovDegrees, 30, 110) / 180.0;
         double scale = sh / (2.0 * Math.tan(fovY / 2.0));
@@ -737,7 +736,7 @@ public final class OverlayWindow extends JPanel {
             }
 
             if (drawnEdges == 0) continue;
-            // Ekran sınırlarıyla kesişiyor mu kontrol et
+            // Check intersection with viewport bounds
             if (maxX < -200 || minX > sw + 200 || maxY < -200 || minY > sh + 200) continue;
 
             String labelName = v.count > 1 ? (v.def.name + " x" + v.count) : v.def.name;
@@ -745,26 +744,26 @@ public final class OverlayWindow extends JPanel {
                     colorOf(v.def.rgb), labelName, dist));
         }
 
-        // Uzaktakiler önce çizilsin, yakındakiler üstte kalsın (Painter's Algorithm)
+        // Draw far boxes first so closer boxes stay on top (Painter's Algorithm)
         boxes.sort((a, b) -> Float.compare(b.dist, a.dist));
 
         for (ProjectedBox b : boxes) {
             Color c = b.color;
-            // Mesafeye göre çizgi kalınlığı: yaklaştıkça kalınlaşır (1.2px -> 3.0px)
+            // Scale stroke thickness with distance (1.2px -> 3.0px)
             float strokeW = (float) clamp(3.0 - b.dist * 0.04, 1.2, 3.0);
             int alpha = (int) clamp(245 - b.dist * 1.2, 150, 245);
 
-            // Dış gölge (okunabilirlik için)
+            // Outer dark outline for contrast
             g2.setStroke(new BasicStroke(strokeW + 1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.setColor(new Color(0, 0, 0, 110));
             g2.draw(b.wireframe);
 
-            // Ana 3D tel kafes kutu
+            // Main 3D wireframe box
             g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
             g2.draw(b.wireframe);
 
-            if (b.dist <= 36f || b.name.startsWith("Lav") || b.name.startsWith("Elmas") || b.name.startsWith("Spawner")) {
+            if (b.dist <= 36f || b.name.startsWith("Lava") || b.name.startsWith("Diamond") || b.name.startsWith("Spawner")) {
                 String distStr = b.dist < 10f
                         ? String.format(java.util.Locale.US, "%.1fm", b.dist)
                         : ((int) Math.round(b.dist) + "m");
@@ -842,8 +841,8 @@ public final class OverlayWindow extends JPanel {
 
         List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
         entries.sort((a, b) -> {
-            boolean aDia = a.getKey().equals("Elmas");
-            boolean bDia = b.getKey().equals("Elmas");
+            boolean aDia = a.getKey().equals("Diamond");
+            boolean bDia = b.getKey().equals("Diamond");
             if (aDia != bDia) return aDia ? -1 : 1;
             int c = Integer.compare(b.getValue(), a.getValue());
             return c != 0 ? c : a.getKey().compareTo(b.getKey());

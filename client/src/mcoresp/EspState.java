@@ -2,20 +2,20 @@ package mcoresp;
 
 import java.util.List;
 
-/** Agent ile overlay/panel arasındaki paylaşımlı durum (thread-safe). */
+/** Shared thread-safe state between the companion client and overlay/HUD. */
 public final class EspState {
 
     public volatile boolean hasPos;
     public volatile double px, py, pz;
-    public volatile double yaw, pitch;          // MC rotationYaw/Pitch (derece)
-    public volatile int mcSensPercent = 100;    // MC Ayarlar -> Kontroller -> Hassasiyet (%)
+    public volatile double yaw, pitch;          // MC rotationYaw/Pitch (degrees)
+    public volatile int mcSensPercent = 100;    // MC Options -> Controls -> Sensitivity (%)
     public volatile Runnable onCameraChange;
 
     public volatile List<OreHit> ores = java.util.Collections.emptyList();
-    public volatile String status = "başlatılıyor...";
+    public volatile String status = "initializing...";
 
     public volatile int chunkRadius = 8;
-    public volatile double radarScale = 1.1;    // blok -> piksel
+    public volatile double radarScale = 1.1;    // blocks -> pixels
     public volatile double maxDistance = 64;
     public volatile boolean showRadar = true;
     public volatile boolean showEsp = true;
@@ -27,11 +27,11 @@ public final class EspState {
     public volatile String alertText;
     public volatile int alertRgb = 0x00FFFF;
     public volatile long alertUntilMs;
-    public volatile double fovDegrees = 70;     // MC FOV ayarı
+    public volatile double fovDegrees = 70;     // MC FOV setting
     public static final double EYE_HEIGHT = 1.62;
 
     /**
-     * Minecraft 1.8.9 EntityRenderer + Entity.setAngles formülü:
+     * Minecraft 1.8.9 EntityRenderer + Entity.setAngles formula:
      *   f = mouseSensitivity * 0.6 + 0.2   (100% -> mouseSensitivity = 0.5 -> f = 0.5)
      *   f1 = f^3 * 8.0                     (100% -> f1 = 1.0)
      *   dYaw = dx * f1 * 0.15
@@ -60,7 +60,7 @@ public final class EspState {
         return r;
     }
 
-    /** Gösterilecek ore id'leri (menüden değiştirilir; copy-on-write). */
+    /** Enabled ore IDs (toggled from the in-game menu; copy-on-write). */
     private volatile java.util.Set<Integer> enabledIds = allIds();
 
     public static java.util.Set<Integer> allIds() {
@@ -90,7 +90,7 @@ public final class EspState {
         enabledIds = next;
     }
 
-    /** Okunan ore hit'leri. */
+    /** Parsed ore hit entry. */
     public static final class OreHit {
         public final double x, y, z;
         public final OreDefs.OreDef def;
@@ -101,7 +101,7 @@ public final class EspState {
         }
     }
 
-    /** MaxDistance + menü filtresi içindekileri yakından uzağa sıralı döndürür. */
+    /** Returns visible, enabled ores within maxDistance sorted by rarity and distance. */
     public List<OreHit> visibleOres() {
         if (!hasPos) return java.util.Collections.emptyList();
         List<OreHit> src = ores;
@@ -128,15 +128,15 @@ public final class EspState {
         return out;
     }
 
-    /** Nadir madenler listede önce gelir (kutu sınırına takılıp elenmesinler). */
+    /** Prioritize rare ores first so they are not dropped by marker limits. */
     private static int rarity(int id) {
         switch (id) {
-            case 56: return 0;      // elmas
-            case 129: return 1;     // zümrüt
-            case 14: return 2;      // altın
-            case 11: return 2;      // lav gölü (Y<=16)
+            case 56: return 0;      // diamond
+            case 129: return 1;     // emerald
+            case 14: return 2;      // gold
+            case 11: return 2;      // lava lake (Y<=16)
             case 52: return 2;      // spawner
-            case 54: return 2;      // sandık (Y<=55)
+            case 54: return 2;      // chest (Y<=55)
             default: return 3;
         }
     }

@@ -1,14 +1,14 @@
 /*
- * mcoscan-server.c — dis kaynak tarayici + JSON snapshot sunucusu (port 24680). v5
+ * mcoscan-server.c — external heap scanner + JSON snapshot server (port 24680). v5
  *
- * Yenilikler (v5):
- *   - RenderManager (singleton) uzerinden DOGRUDAN canli kamera (px, py, pz, yaw, pitch)
- *     okuma! Hicbir manuel kamera hizalama (F4 vs.) veya rawmouse hook gerekmez;
- *     ESC / envanter acikken kamera asla kaymaz, yururken kutular aninda 60 FPS buyur/kuculur.
- *   - Spigot Anti-Xray (EngineMode 2) sahte maden filtresi + HotSpot GC forwarding cozumu.
- *   - Hafif "pos" komutu (60 FPS kamera/pozisyon) + "get" komutu (maden listesi).
+ * Highlights (v5):
+ *   - Direct live camera (px, py, pz, yaw, pitch) reading via the RenderManager singleton.
+ *     No manual alignment or raw mouse hooks required; boxes stay locked in menus/inventory.
+ *   - Spigot Anti-Xray (EngineMode 2) decoy filtering + HotSpot GC forwarding resolution
+ *     + passive behind-the-wall reveal tracking.
+ *   - Fast "pos" command (camera/position) + "get" command (ore list) + "diag" diagnostics.
  *
- * Derleme:
+ * Build:
  *   tools\w64devkit\bin\x86_64-w64-mingw32-gcc.exe -O2 -Wall -Wextra -o dist\mcoscan-server.exe scan\mcoscan-server.c -s -lws2_32 -lm
  */
 #include <winsock2.h>
@@ -41,10 +41,9 @@ static int is_ore(int id) {
 }
 
 /*
- * Spigot Anti-Xray (EngineMode 2) siki seffaf blok filtresi:
- * Yaprak/buz/kar/merdiven/yarim-blok gibi sunucunun kapali sayabildigi bloklari
- * disarida birakarak sahte maden sizintisini onler; sadece gercek bosluk/sivi/ray/mesale
- * gibi sunucunun acik biraktigi bloklara komsu madenleri gecer.
+ * Strict Spigot Anti-Xray (EngineMode 2) transparent neighbor filter:
+ * Excludes blocks that servers may treat as occluding (leaves, ice, snow, slabs, stairs, fences)
+ * to prevent decoy leaks; allows only true cavities/fluids/rails/torches/spawners.
  */
 static int is_transparent_block(int id) {
     switch (id) {
@@ -69,10 +68,10 @@ static int is_transparent_block(int id) {
 static volatile int    g_radius = 8;
 static volatile double g_range  = 256.0;
 
-/* ---------- Canli Anti-Xray / Chunk Teshis Verisi ---------- */
+/* ---------- Live Anti-Xray / Chunk Diagnostic State ---------- */
 typedef struct {
     int bx, by, bz, id;
-    int n6[6]; /* -x, +x, -y, +y, -z, +z komsu ID'leri */
+    int n6[6]; /* -x, +x, -y, +y, -z, +z neighbor block IDs */
     double dist2;
 } DiagSample;
 
@@ -103,7 +102,7 @@ static CRITICAL_SECTION g_cs;
 static DiagReport g_diag;
 static volatile LONG g_diagWanted = 0;
 
-/* Yakin cevre (±8 blok) canli degisim izleyicisi ve duvar arkasindan acilan gercek madenler */
+/* Nearby (±8 blocks) live block change watcher & behind-the-wall revealed real ores */
 static int g_watchGrid[17][17][17];
 static int g_watchValid = 0, g_watchBaseX = 0, g_watchBaseY = 0, g_watchBaseZ = 0;
 static struct { int x, y, z; } g_breaks[16];
@@ -169,7 +168,7 @@ typedef struct {
     OreHit *ores;  int oreN;
 } MapOut;
 
-/* ---------- HotSpot GC forwarding kontrolu ---------- */
+/* ---------- HotSpot GC forwarding resolution ---------- */
 static int is_forwarded_mark(unsigned long long mk) {
     return (mk & 3ULL) == 3ULL;
 }
@@ -193,8 +192,8 @@ static int resolve_obj(HANDLE h, unsigned long long target, unsigned long long *
     return 1;
 }
 
-/* ---------- RenderManager uzerinden DOGRUDAN canli kamera (px,py,pz,yaw,pitch) ----------
- * RenderManager nesnesi (heap'te tekil/singleton):
+/* ---------- Direct live camera (px,py,pz,yaw,pitch) via RenderManager ----------
+ * RenderManager singleton layout:
  *   +012: float  playerViewX (pitch, [-90..90])
  *   +016: double renderPosX
  *   +024: double renderPosZ
@@ -202,9 +201,9 @@ static int resolve_obj(HANDLE h, unsigned long long target, unsigned long long *
  *   +040: double viewerPosX  (== renderPosX)
  *   +048: double viewerPosY  (== renderPosY)
  *   +056: double viewerPosZ  (== renderPosZ)
- *   +064: float  -9999.0f (0xc61c3c00) veya sabit
+ *   +064: float  -9999.0f (0xc61c3c00) or constant
  *   +068: float  playerViewY (yaw)
- * Bu yapisal esitlik (X1==X2, Z1==Z2, Y1==Y2) 4 GB heap'te yalnizca RenderManager'da vardir!
+ * Structural equality (X1==X2, Z1==Z2, Y1==Y2) uniquely identifies RenderManager across the heap.
  */
 static CRITICAL_SECTION g_posCs;
 static volatile unsigned long long g_renderMgrAddr = 0;
@@ -218,7 +217,7 @@ static int check_render_mgr_bytes(const unsigned char *b, double *px, double *py
     unsigned kl = *(const unsigned *)(b + 8);
     if ((kl & 0xF8000000U) != 0xF8000000U || kl == 0xF8000000U) return 0;
 
-    /* +88 (worldObj) ve +92 (livingPlayer) gecerli compressed oop olmali */
+    /* +88 (worldObj) and +92 (livingPlayer) must be valid compressed oops */
     unsigned oopWorld  = *(const unsigned *)(b + 88);
     unsigned oopPlayer = *(const unsigned *)(b + 92);
     if (oopWorld < 0xC0000000U || oopPlayer < 0xC0000000U) return 0;
@@ -238,8 +237,7 @@ static int check_render_mgr_bytes(const unsigned char *b, double *px, double *py
     if (vy < -64.0 || vy > 512.0) return 0;
     if (vx < -30000000.0 || vx > 30000000.0 || vz < -30000000.0 || vz > 30000000.0) return 0;
     if (fabs(vx) < 0.01 && fabs(vz) < 0.01) return 0;
-    /* (X, Z, Y) ve (X, Y, Z) dizilimi gercekten farkli Z ve Y degerleriyle eslesmeli:
-       bu kosul (x,y,z,x,y,z) veya (1,1,1,1,1,1) nesnelerinin tamaminin eslesmesini matematiksel olarak imkansiz kilar! */
+    /* Swapped (X, Z, Y) vs (X, Y, Z) layout rejects degenerate equal-coordinate objects */
     if (fabs(rz - ry) < 0.01) return 0;
     if (fabs(rx - vx) > 1e-3 || fabs(ry - vy) > 1e-3 || fabs(rz - vz) > 1e-3) return 0;
     if (pitchF < -90.5f || pitchF > 90.5f) return 0;
@@ -309,7 +307,7 @@ static int discover_render_manager(HANDLE h) {
                bestAddr, bestX, bestY, bestZ, bestYaw, bestPitch);
         return 1;
     }
-    printf("[camera] RenderManager bulunamadi!\n");
+    printf("[camera] RenderManager not found!\n");
     return 0;
 }
 
@@ -321,7 +319,7 @@ static int fallback_pos(double *px, double *py, double *pz) {
     return ok;
 }
 
-/* ---------- Dogrudan Chunk Tarayici (Single-Pass, GC-aware, Anti-Xray filtreli) ---------- */
+/* ---------- Direct Chunk Scanner (Single-Pass, GC-aware, Anti-Xray filtered) ---------- */
 typedef struct {
     unsigned long long cb;
     unsigned long long storageArr;
@@ -343,10 +341,10 @@ static int cmp_int(const void *a, const void *b) {
     return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/* ---------- Komsu-chunk farkindaligi ile aciga cikmis maden tespiti ---------- */
+/* ---------- Cross-chunk exposed ore detection ---------- */
 typedef struct {
     int cx, cz;
-    unsigned short *sec[16];   /* NULL = bos (hava) katman */
+    unsigned short *sec[16];   /* NULL = empty (air) section */
 } ChunkData;
 
 static ChunkData *find_chunk(ChunkData *cds, int n, int cx, int cz) {
@@ -354,7 +352,7 @@ static ChunkData *find_chunk(ChunkData *cds, int n, int cx, int cz) {
     return NULL;
 }
 
-/* Komsu blok id'si; bilinmeyen (yuklenmemis chunk / dunya dibi) = -1 (opak say) */
+/* Neighbor block ID; unknown (unloaded chunk / world bottom) = -1 (treated as opaque) */
 static int neighbor_id(ChunkData *cds, int n, ChunkData *c, int sj, int lx, int ly, int lz) {
     if (ly < 0)  { if (sj == 0) return -1; sj--; ly = 15; }
     else if (ly > 15) { if (sj == 15) return 0; sj++; ly = 0; }
@@ -463,7 +461,7 @@ static void add_verified_ore(int bx, int by, int bz, int id) {
         g_verifiedN++;
         return;
     }
-    /* Doluysa once degerli olmayan (komur/demir/kiziltas) en uzak kaydi degistir */
+    /* When full, evict the farthest non-valuable (coal/iron/redstone) entry first */
     int isVal = (id == 56 || id == 14 || id == 129);
     int farIdx = -1;
     double farD2 = -1.0;
@@ -591,7 +589,7 @@ static void update_local_watch(ChunkData *cds, int cdN) {
                         g_watchEventN = 23;
                     }
                     g_watchEvents[g_watchEventN++] = ev;
-                    printf("[watch] (%d,%d,%d) id=%d -> %d | kirmaMesafe=%.2f oyuncuMesafe=%.2f\n",
+                    printf("[watch] (%d,%d,%d) id=%d -> %d | breakDist=%.2f playerDist=%.2f\n",
                            wx, wy, wz, oldId, newId, bDist, pDist);
                 }
             }
@@ -602,7 +600,7 @@ static void update_local_watch(ChunkData *cds, int cdN) {
         g_stoneRevealCnt = passStoneCnt;
         g_stoneMaxDist = passStoneMax;
         g_stoneMaxD[0] = passDx; g_stoneMaxD[1] = passDy; g_stoneMaxD[2] = passDz;
-        printf("[radius] tas acilma (fake->1): adet=%d maxMesafe=%.2f (%d,%d,%d)\n",
+        printf("[radius] stone reveal (fake->1): count=%d maxDist=%.2f (%d,%d,%d)\n",
                passStoneCnt, passStoneMax, passDx, passDy, passDz);
     }
 }
@@ -651,7 +649,7 @@ static void scan_chunks_to_map(ChunkData *cds, int cdN, MapOut *mo, int *rawOreO
                 if (!dv) continue;
                 if (sj == 0 && (bid == 10 || bid == 11)) {
                     int ly = (di >> 8) & 15;
-                    /* Y=8..14 arasinda ustu HAVA (0) olan gercek acik yeralti lav gollerini say */
+                    /* Count open underground lava lakes at Y=8..14 with air (0) directly above */
                     if (ly >= 8 && ly <= 14 && (sd[di + 256] >> 4) == 0) {
                         lavaCnt++;
                         lavaSumX += (di & 15);
@@ -758,7 +756,7 @@ static void scan_chunks_to_map(ChunkData *cds, int cdN, MapOut *mo, int *rawOreO
             }
         }
     }
-    /* Duvar arkasindan canli acilan doğrulanmis madenleri koru ve ekle */
+    /* Preserve and emit real ores passively revealed behind walls */
     int kept = 0;
     for (int vi = 0; vi < g_verifiedN; vi++) {
         OreHit vh = g_verified[vi];
@@ -795,7 +793,7 @@ static void scan_chunks_to_map(ChunkData *cds, int cdN, MapOut *mo, int *rawOreO
                 }
             }
         }
-        /* Azalan sirala */
+        /* Sort descending */
         for (int a = 0; a < dr->sec0TopN; a++) {
             for (int b = a + 1; b < dr->sec0TopN; b++) {
                 if (dr->sec0Cnt[b] > dr->sec0Cnt[a]) {
@@ -898,7 +896,7 @@ static void pipeline(HANDLE h, MapOut *mo) {
                         unsigned long long mk = *(unsigned long long *)(gBuf + i);
                         if (is_forwarded_mark(mk)) continue;
 
-                        /* RenderManager henuz bulunmadiysa ayni geciste yakala */
+                        /* Also discover RenderManager during the initial heap pass */
                         if (g_renderMgrAddr == 0) {
                             double px, py, pz, yw, pt;
                             if (check_render_mgr_bytes(gBuf + i, &px, &py, &pz, &yw, &pt)) {
@@ -939,7 +937,7 @@ static void pipeline(HANDLE h, MapOut *mo) {
                             if (!resolve_obj(h, storageArr, &liveStorage)) continue;
                             if (!ReadProcessMemory(h, (LPCVOID)(liveStorage + 12), &alen, 4, &ag) || ag != 4 || alen != 16) continue;
                             g_chunkKlass = klass;
-                            printf("[scan] yeni Chunk klass kesfedildi: 0x%08x\n", g_chunkKlass);
+                            printf("[scan] discovered new Chunk klass: 0x%08x\n", g_chunkKlass);
                         }
 
                         if (candN == candCap) {
@@ -1028,13 +1026,13 @@ static void pipeline(HANDLE h, MapOut *mo) {
         for (int sj = 0; sj < 16; sj++) free(cds[ci].sec[sj]);
     free(cds);
 
-    printf("[scan] %llu ms | adayChunk=%d aktifChunk=%d katman=%d hamOre=%d -> gercekAcikOre=%d\n",
+    printf("[scan] %llu ms | candChunks=%d activeChunks=%d sections=%d rawOre=%d -> exposedOre=%d\n",
            (unsigned long long)(GetTickCount64() - t0),
            candN, uniqueChunks, totalSections, rawOreTotal, mo->oreN);
     EnterCriticalSection(&g_cs);
     if (g_diag.valid) {
-        /* 56=Elmas, 14=Altin, 129=Zumrut, 15=Demir, 16=Komur */
-        printf("[diag] Elmas(56): ham=%d acik=%d gomulu=%d | Altin(14): ham=%d acik=%d gomulu=%d | Zumrut(129): ham=%d acik=%d gomulu=%d | Demir(15): ham=%d acik=%d gomulu=%d\n",
+        /* 56=Diamond, 14=Gold, 129=Emerald, 15=Iron */
+        printf("[diag] Diamond(56): raw=%d exp=%d bur=%d | Gold(14): raw=%d exp=%d bur=%d | Emerald(129): raw=%d exp=%d bur=%d | Iron(15): raw=%d exp=%d bur=%d\n",
                g_diag.rawCnt[4], g_diag.expCnt[4], g_diag.burCnt[4],
                g_diag.rawCnt[0], g_diag.expCnt[0], g_diag.burCnt[0],
                g_diag.rawCnt[7], g_diag.expCnt[7], g_diag.burCnt[7],
@@ -1083,7 +1081,7 @@ static void publish(MapOut *mo, int quiet) {
     LeaveCriticalSection(&g_cs);
     InterlockedExchange(&g_cacheReady, 1);
     if (!quiet) {
-        printf("[cache] publish: %d gercek maden (%d chunk) pos=(%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f\n",
+        printf("[cache] publish: %d exposed/verified ores (%d chunks) pos=(%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f\n",
                n, mo->chkN, g_refX, g_refY, g_refZ, g_yaw, g_pitch);
     }
 }
@@ -1094,7 +1092,7 @@ static DWORD WINAPI scanner_thread(LPVOID param) {
     for (;;) {
         DWORD pid = find_pid("sonoyuncuclient.exe");
         if (!pid) {
-            printf("[scan] oyun yok, 2 sn bekleniyor\n");
+            printf("[scan] game not running, waiting 2s\n");
             g_knownChunkN = 0;
             g_renderMgrAddr = 0;
             g_watchValid = 0;
@@ -1129,30 +1127,30 @@ static DWORD WINAPI scanner_thread(LPVOID param) {
     return 0;
 }
 
-/* ---------- Hizli kamera/pozisyon yaniti (~0.005 ms) ---------- */
+/* ---------- Fast camera/position response (~0.005 ms) ---------- */
 static void compute_pos_only(HANDLE h, char *out) {
     double px = g_refX, py = g_refY, pz = g_refZ, yw = g_yaw, pt = g_pitch;
     if (!read_live_camera(h, &px, &py, &pz, &yw, &pt)) {
         if (fabs(px) < 0.01 && fabs(pz) < 0.01) {
-            snprintf(out, NBUF, "{\"ok\":false,\"st\":\"kamera araniyor\"}");
+            snprintf(out, NBUF, "{\"ok\":false,\"st\":\"searching camera\"}");
             return;
         }
     }
     snprintf(out, NBUF, "{\"ok\":true,\"p\":[%.6g,%.6g,%.6g,%.6g,%.6g]}", px, py, pz, yw, pt);
 }
 
-/* ---------- Tam snapshot uretimi (poz + maden listesi) ---------- */
+/* ---------- Full snapshot response (position + ore list) ---------- */
 static void compute_snapshot(HANDLE h, char *out) {
     double px = g_refX, py = g_refY, pz = g_refZ, yw = g_yaw, pt = g_pitch;
     if (!read_live_camera(h, &px, &py, &pz, &yw, &pt)) {
         if (fabs(px) < 0.01 && fabs(pz) < 0.01 && !fallback_pos(&px, &py, &pz)) {
-            snprintf(out, NBUF, "{\"ok\":false,\"st\":\"poz yok\"}");
+            snprintf(out, NBUF, "{\"ok\":false,\"st\":\"no position\"}");
             return;
         }
     }
 
     if (!InterlockedCompareExchange(&g_cacheReady, 0, 0)) {
-        snprintf(out, NBUF, "{\"ok\":false,\"st\":\"ilk tarama suruyor (~1.5 sn)\"}");
+        snprintf(out, NBUF, "{\"ok\":false,\"st\":\"initial scan running (~1.5s)\"}");
         return;
     }
 
@@ -1196,7 +1194,7 @@ static void compute_diag(char *out) {
     LeaveCriticalSection(&g_cs);
 
     if (!snap.valid) {
-        snprintf(out, NBUF, "{\"ok\":false,\"st\":\"teshis verisi henuz hazir degil (2 sn bekleyin)\"}");
+        snprintf(out, NBUF, "{\"ok\":false,\"st\":\"diagnostic data not ready yet (wait 2s)\"}");
         return;
     }
 
@@ -1239,13 +1237,13 @@ static void compute_diag(char *out) {
                   snap.stoneMaxD[0], snap.stoneMaxD[1], snap.stoneMaxD[2]);
 }
 
-/* ---------- TCP sunucu (coklu client destekli) ---------- */
+/* ---------- TCP server (multi-client) ---------- */
 static DWORD WINAPI client_thread(LPVOID param) {
     SOCKET s = (SOCKET)(ULONG_PTR)param;
     char *buf = (char *)malloc(NBUF);
     if (!buf) { closesocket(s); return 0; }
     char line[256];
-    printf("[baglanti] client baglandi (sock=%llu)\n", (unsigned long long)s);
+    printf("[net] client connected (sock=%llu)\n", (unsigned long long)s);
 
     DWORD currentPid = 0;
     HANDLE hProc = NULL;
@@ -1290,7 +1288,7 @@ static DWORD WINAPI client_thread(LPVOID param) {
             }
         }
         if (!hProc) {
-            const char *err = "{\"ok\":false,\"st\":\"oyun bulunamadi\"}";
+            const char *err = "{\"ok\":false,\"st\":\"game not found\"}";
             send(s, err, (int)strlen(err), 0);
             send(s, "\n", 1, 0);
             continue;
@@ -1315,7 +1313,7 @@ static DWORD WINAPI client_thread(LPVOID param) {
     }
 conn_end:;
     if (hProc) CloseHandle(hProc);
-    printf("[baglanti] client ayrildi (sock=%llu)\n", (unsigned long long)s);
+    printf("[net] client disconnected (sock=%llu)\n", (unsigned long long)s);
     free(buf);
     closesocket(s);
     return 0;
@@ -1334,7 +1332,7 @@ int main(void) {
     InitializeCriticalSection(&g_cs);
 
     WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("WSA hata\n"); return 1; }
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("WSAStartup failed\n"); return 1; }
 
     CreateThread(NULL, 0, scanner_thread, NULL, 0, NULL);
 
@@ -1348,11 +1346,11 @@ int main(void) {
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     sa.sin_port = htons(24680);
     if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
-        printf("bind hatasi (24680 dolu? eski server yasiyor mu?)\n");
+        printf("bind failed (port 24680 in use? is an old server still running?)\n");
         return 1;
     }
     listen(ls, 8);
-    printf("dinliyor: 127.0.0.1:24680\n");
+    printf("listening: 127.0.0.1:24680\n");
 
     for (;;) {
         SOCKET s = accept(ls, NULL, NULL);
