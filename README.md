@@ -3,6 +3,9 @@
 External Ore & Underground Structure ESP overlay (`#ACTIVETURKS`) for Minecraft 1.8.9 (`sonoyuncuclient.exe`).  
 Does not inject any DLLs or Java agents into the game process — reads memory passively via Win32 `ReadProcessMemory` and renders a transparent click-through overlay synchronized to your monitor's refresh rate.
 
+## Demo
+- [Watch Demo Video (`prod.mp4`)](./prod.mp4)
+
 ## Features
 - **Native Monitor Hz Sync:** Automatically detects the monitor's refresh rate (e.g., 60 / 144 / 165 / 240 Hz) and paces both `RenderManager` camera polling and overlay rendering using 1 ms Windows timer precision (`winmm.dll` `timeBeginPeriod(1)`).
 - **3D Perspective Wireframe ESP:** Near-plane clipped (`zNear = 0.08`) 3D bounding boxes with distance-scaled thickness, Vein Clustering, and 360° tracers for high-value targets (Diamond, Emerald, Gold, Spawner).
