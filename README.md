@@ -4,7 +4,7 @@ External Ore & Underground Structure ESP overlay (`#ACTIVETURKS`) for Minecraft 
 Does not inject any DLLs or Java agents into the game process — reads memory passively via Win32 `ReadProcessMemory` and renders a transparent click-through overlay synchronized to your monitor's refresh rate.
 
 ## Demo
-- [Watch Demo Video (`prod.mp4`)](./prod.mp4)
+https://github.com/user-attachments/assets/45a64e61-a61a-4a97-9802-f3256f5381ab
 
 ## Features
 - **Native Monitor Hz Sync:** Automatically detects the monitor's refresh rate (e.g., 60 / 144 / 165 / 240 Hz) and paces both `RenderManager` camera polling and overlay rendering using 1 ms Windows timer precision (`winmm.dll` `timeBeginPeriod(1)`).
