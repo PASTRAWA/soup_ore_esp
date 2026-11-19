@@ -16,25 +16,23 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
-import java.awt.geom.Ellipse2D;
-import java.awt.geom.Path2D;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.Arc2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * Transparent, click-through (JNA), always-on-top overlay rendered over the Minecraft window.
- * Two layers:
- * 1) Fullscreen 3D perspective ore ESP boxes with near-plane clipping (zNear=0.08), vein clustering, and tracers
- * 2) 2D rotating minimap radar and legend in the bottom-right corner
- *
- * Camera angles (yaw/pitch) and player coordinates (px/py/pz) are read from Minecraft's
- * RenderManager singleton synced to the monitor's refresh rate so boxes never drift when menus open.
+ * Transparent, click-through (JNA), always-on-top Minecraft-styled overlay.
+ * Layers:
+ * 1) Top-center bold dark-red #ActiveTurks banner + compact Minecraft tooltip HUD & nearest target compass
+ * 2) Fullscreen 3D perspective ore ESP boxes (near-plane clipped, 3D face fill, vein clustering, 360° tracers)
+ * 3) 2D rotating minimap radar with FOV cone, N/E/S/W compass, and Minecraft tooltip legend
+ * 4) 2-column Minecraft GUI in-game menu (INSERT) with pixel switches, slider bars, and auto-saved config
  */
 public final class OverlayWindow extends JPanel {
 
@@ -53,11 +51,34 @@ public final class OverlayWindow extends JPanel {
         {0, 4}, {1, 5}, {2, 6}, {3, 7}
     };
 
-    private static final BasicStroke THICK = new BasicStroke(1.6f);
+    private static final int[][] CUBE_FACES = {
+        {0, 1, 3, 2}, {4, 5, 7, 6},
+        {0, 1, 5, 4}, {2, 3, 7, 6},
+        {0, 2, 6, 4}, {1, 3, 7, 5}
+    };
+
+    private static final BasicStroke THICK = new BasicStroke(1.8f);
     private static final BasicStroke THIN = new BasicStroke(1f);
-    private static final Font LABEL_FONT = new Font("Segoe UI", Font.BOLD, 11);
-    private static final Font LEGEND_FONT = new Font("Segoe UI", Font.PLAIN, 12);
-    private static final Font HUD_FONT = new Font("Consolas", Font.BOLD, 12);
+
+    // Blocky Minecraft-style monospace typography
+    private static final Font TITLE_FONT  = new Font("Consolas", Font.BOLD, 24);
+    private static final Font HUD_FONT    = new Font("Consolas", Font.BOLD, 13);
+    private static final Font MENU_FONT   = new Font("Consolas", Font.BOLD, 12);
+    private static final Font LABEL_FONT  = new Font("Consolas", Font.BOLD, 12);
+    private static final Font LEGEND_FONT = new Font("Consolas", Font.BOLD, 12);
+
+    // Classic Minecraft color palette
+    private static final Color MC_DARK_RED     = new Color(170, 0, 0);
+    private static final Color MC_BRIGHT_RED   = new Color(255, 85, 85);
+    private static final Color MC_GOLD         = new Color(255, 170, 0);
+    private static final Color MC_YELLOW       = new Color(255, 255, 85);
+    private static final Color MC_GREEN        = new Color(85, 255, 85);
+    private static final Color MC_AQUA         = new Color(85, 255, 255);
+    private static final Color MC_GRAY         = new Color(170, 170, 170);
+    private static final Color MC_DARK_GRAY    = new Color(85, 85, 85);
+    private static final Color MC_BG_OBSIDIAN  = new Color(16, 0, 16, 228);
+    private static final Color MC_BORDER_TOP   = new Color(145, 20, 28, 220);
+    private static final Color MC_BORDER_BOT   = new Color(75, 8, 14, 220);
 
     private static final Map<Integer, Color> COLOR_CACHE = new HashMap<>();
 
@@ -97,7 +118,7 @@ public final class OverlayWindow extends JPanel {
 
         try { Winmm.I.timeBeginPeriod(1); } catch (Throwable ignore) { }
 
-        frame = new JFrame("#ACTIVETURKS Overlay");
+        frame = new JFrame("#ActiveTurks Overlay");
         frame.setUndecorated(true);
         frame.setBackground(new Color(0, 0, 0, 0));
         frame.setContentPane(this);
@@ -149,7 +170,104 @@ public final class OverlayWindow extends JPanel {
         }
     }
 
-    // ---- in-game menu (INSERT open/close, ↑↓ select, ←→/ENTER change) ----
+    // ---- Minecraft UI drawing helpers ----
+
+    /** Authentic Minecraft FontRenderer text with 1/4 brightness drop shadow. */
+    private static void drawMcText(Graphics2D g2, String text, int x, int y, Color c, int shadowOffset) {
+        int sr = (c.getRed() & 0xFC) >> 2;
+        int sg = (c.getGreen() & 0xFC) >> 2;
+        int sb = (c.getBlue() & 0xFC) >> 2;
+        g2.setColor(new Color(sr, sg, sb, c.getAlpha()));
+        g2.drawString(text, x + shadowOffset, y + shadowOffset);
+        g2.setColor(c);
+        g2.drawString(text, x, y);
+    }
+
+    private static void drawMcText(Graphics2D g2, String text, int x, int y, Color c) {
+        drawMcText(g2, text, x, y, c, 1);
+    }
+
+    /** Authentic Minecraft stepped-corner tooltip box with inner double-bevel frame. */
+    private static void drawMcTooltipBox(Graphics2D g2, int x, int y, int w, int h,
+                                         Color bg, Color borderTop, Color borderBot) {
+        g2.setColor(bg);
+        g2.fillRect(x + 2, y, w - 4, h);
+        g2.fillRect(x, y + 2, w, h - 4);
+        g2.fillRect(x + 1, y + 1, w - 2, h - 2);
+
+        // Outer 1px black pixel rim
+        g2.setColor(new Color(8, 0, 8, 235));
+        g2.drawLine(x + 2, y, x + w - 3, y);
+        g2.drawLine(x + 2, y + h - 1, x + w - 3, y + h - 1);
+        g2.drawLine(x, y + 2, x, y + h - 3);
+        g2.drawLine(x + w - 1, y + 2, x + w - 1, y + h - 3);
+
+        // Inner gradient-style pixel border
+        g2.setColor(borderTop);
+        g2.drawLine(x + 2, y + 1, x + w - 3, y + 1);
+        g2.drawLine(x + 1, y + 2, x + 1, y + h / 2);
+        g2.drawLine(x + w - 2, y + 2, x + w - 2, y + h / 2);
+        g2.setColor(borderBot);
+        g2.drawLine(x + 1, y + h / 2 + 1, x + 1, y + h - 3);
+        g2.drawLine(x + w - 2, y + h / 2 + 1, x + w - 2, y + h - 3);
+        g2.drawLine(x + 2, y + h - 2, x + w - 3, y + h - 2);
+    }
+
+    private static void drawMcTooltipBox(Graphics2D g2, int x, int y, int w, int h) {
+        drawMcTooltipBox(g2, x, y, w, h, MC_BG_OBSIDIAN, MC_BORDER_TOP, MC_BORDER_BOT);
+    }
+
+    /** Minecraft inventory-style beveled slot/button. */
+    private static void drawMcSlot(Graphics2D g2, int x, int y, int w, int h, boolean selected) {
+        g2.setColor(selected ? new Color(68, 16, 20, 230) : new Color(28, 24, 32, 210));
+        g2.fillRect(x, y, w, h);
+        // Top-left bevel highlight
+        g2.setColor(selected ? MC_BRIGHT_RED : new Color(75, 70, 85, 200));
+        g2.drawLine(x, y, x + w - 1, y);
+        g2.drawLine(x, y, x, y + h - 1);
+        // Bottom-right bevel shadow
+        g2.setColor(selected ? MC_DARK_RED : new Color(14, 12, 18, 230));
+        g2.drawLine(x, y + h - 1, x + w - 1, y + h - 1);
+        g2.drawLine(x + w - 1, y, x + w - 1, y + h - 1);
+    }
+
+    /** Blocky Minecraft ON/OFF pixel toggle switch. */
+    private static void drawMcSwitch(Graphics2D g2, int x, int y, boolean on) {
+        int w = 36, h = 14;
+        g2.setColor(new Color(14, 12, 18, 240));
+        g2.fillRect(x, y, w, h);
+        g2.setColor(on ? new Color(25, 95, 35, 235) : new Color(60, 22, 26, 220));
+        g2.fillRect(x + 1, y + 1, w - 2, h - 2);
+        // Knob
+        int kx = on ? (x + w - 15) : (x + 2);
+        g2.setColor(on ? MC_GREEN : MC_DARK_GRAY);
+        g2.fillRect(kx, y + 2, 13, h - 4);
+        g2.setColor(new Color(80, 75, 90, 210));
+        g2.drawRect(x, y, w - 1, h - 1);
+    }
+
+    /** Blocky Minecraft bossbar/XP-style slider bar. */
+    private static void drawMcSlider(Graphics2D g2, int x, int y, int w, int h,
+                                     double ratio, Color fillCol, String valText) {
+        double r = clamp(ratio, 0.0, 1.0);
+        g2.setColor(new Color(14, 12, 18, 240));
+        g2.fillRect(x, y, w, h);
+        int fw = (int) Math.round((w - 2) * r);
+        if (fw > 0) {
+            g2.setColor(new Color(fillCol.getRed(), fillCol.getGreen(), fillCol.getBlue(), 195));
+            g2.fillRect(x + 1, y + 1, fw, h - 2);
+            g2.setColor(new Color(255, 255, 255, 70));
+            g2.drawLine(x + 1, y + 1, x + fw, y + 1);
+        }
+        g2.setColor(new Color(85, 80, 95, 215));
+        g2.drawRect(x, y, w - 1, h - 1);
+
+        FontMetrics fm = g2.getFontMetrics();
+        int tw = fm.stringWidth(valText);
+        drawMcText(g2, valText, x + (w - tw) / 2, y + fm.getAscent() + (h - fm.getHeight()) / 2, Color.WHITE);
+    }
+
+    // ---- in-game menu (INSERT open/close, TAB column switch, ↑↓ select, ←→/ENTER change) ----
     private boolean menuOpen;
     private int menuSel;
     private final boolean[] keyPrev = new boolean[256];
@@ -180,43 +298,71 @@ public final class OverlayWindow extends JPanel {
         return edge;
     }
 
-    private int menuItemCount() { return OreDefs.ALL.length + 10; }
+    private static final int RIGHT_COL_ITEMS = 11;
+    private int menuItemCount() { return OreDefs.ALL.length + RIGHT_COL_ITEMS; }
 
     private void pollMenuKeys() {
         boolean ins = pressed(0x2D);
         boolean esc = pressed(0x1B);
+        boolean tab = pressed(0x09);
         boolean up = pressed(0x26), down = pressed(0x28);
         boolean left = pressed(0x25), right = pressed(0x27), enter = pressed(0x0D);
         if (ins) menuOpen = !menuOpen;
         else if (esc && menuOpen) menuOpen = false;
         if (!menuOpen) return;
+
+        int ores = OreDefs.ALL.length;
         int n = menuItemCount();
+        if (tab) {
+            if (menuSel < ores) {
+                menuSel = Math.min(n - 1, ores + menuSel);
+            } else {
+                menuSel = Math.min(ores - 1, menuSel - ores);
+            }
+            return;
+        }
         if (up) menuSel = (menuSel + n - 1) % n;
         if (down) menuSel = (menuSel + 1) % n;
         int dir = right ? 1 : left ? -1 : 0;
         boolean act = enter || dir != 0;
         if (!act) return;
-        int ores = OreDefs.ALL.length;
+
         if (menuSel < ores) {
             OreDefs.OreDef d = OreDefs.ALL[menuSel];
             state.toggleOre(d.id, !state.isEnabled(d.id));
         } else if (menuSel == ores) {
-            if (dir != 0) state.maxDistance = clamp(state.maxDistance + dir * 8, 16, 160);
+            if (dir != 0) {
+                state.maxDistance = clamp(state.maxDistance + dir * 8, 16, 160);
+                state.saveConfig();
+            }
         } else if (menuSel == ores + 1) {
-            if (dir != 0) state.fovDegrees = clamp(state.fovDegrees + dir * 5, 30, 110);
+            if (dir != 0) {
+                state.fovDegrees = clamp(state.fovDegrees + dir * 5, 30, 110);
+                state.saveConfig();
+            }
         } else if (menuSel == ores + 2) {
             state.showRadar = !state.showRadar;
+            state.saveConfig();
         } else if (menuSel == ores + 3) {
-            if (dir != 0) state.radarScale = clamp(state.radarScale + dir * 0.2, 0.4, 3.0);
+            if (dir != 0) {
+                state.radarScale = clamp(state.radarScale + dir * 0.2, 0.4, 3.0);
+                state.saveConfig();
+            }
         } else if (menuSel == ores + 4) {
             state.showTracers = !state.showTracers;
+            state.saveConfig();
         } else if (menuSel == ores + 5) {
             state.groupVeins = !state.groupVeins;
+            state.saveConfig();
         } else if (menuSel == ores + 6) {
-            state.revealAlert = !state.revealAlert;
+            state.boxFill = !state.boxFill;
+            state.saveConfig();
         } else if (menuSel == ores + 7) {
-            state.setValuablePreset();
+            state.revealAlert = !state.revealAlert;
+            state.saveConfig();
         } else if (menuSel == ores + 8) {
+            state.setValuablePreset();
+        } else if (menuSel == ores + 9) {
             boolean all = !state.isEnabled(OreDefs.ALL[0].id);
             state.setAllOres(all);
         } else if (enter) {
@@ -226,57 +372,99 @@ public final class OverlayWindow extends JPanel {
 
     private void drawMenu(Graphics2D g2) {
         int ores = OreDefs.ALL.length;
-        int rowH = 18, w = 264;
-        int h = (menuItemCount() + 2) * rowH + 12;
+        int rows = Math.max(ores, RIGHT_COL_ITEMS);
+        int colW = 228, gap = 10, pad = 10;
+        int rowH = 22;
+        int w = pad * 2 + colW * 2 + gap;
+        int h = 50 + rows * (rowH + 3) + 10;
         boolean hasAlert = state.alertText != null && System.currentTimeMillis() < state.alertUntilMs;
-        int x = 12, y = hasAlert ? 74 : 46;
-        g2.setColor(new Color(10, 12, 18, 220));
-        g2.fillRoundRect(x, y, w, h, 8, 8);
-        g2.setColor(new Color(90, 200, 255, 230));
-        g2.drawRoundRect(x, y, w, h, 8, 8);
+        int x = 12, y = hasAlert ? 92 : 66;
+
+        drawMcTooltipBox(g2, x, y, w, h);
+
+        // Header bar
+        g2.setColor(new Color(45, 6, 10, 210));
+        g2.fillRect(x + 3, y + 3, w - 6, 36);
+        g2.setColor(MC_BORDER_TOP);
+        g2.drawLine(x + 3, y + 39, x + w - 4, y + 39);
+
         g2.setFont(HUD_FONT);
-        g2.setColor(Color.WHITE);
-        g2.drawString("#ACTIVETURKS Menu [INSERT/ESC]", x + 10, y + 15);
-        g2.setColor(new Color(170, 190, 210));
-        g2.drawString("↑↓ select   ←→/ENTER change", x + 10, y + 15 + rowH - 3);
-        int ry = y + 2 * rowH + 2;
-        for (int i = 0; i < menuItemCount(); i++) {
-            String text; Color c = Color.WHITE;
-            if (i < ores) {
-                OreDefs.OreDef d = OreDefs.ALL[i];
-                boolean on = state.isEnabled(d.id);
-                text = (on ? "[X] " : "[ ] ") + d.name;
-                c = on ? colorOf(d.rgb) : new Color(130, 130, 140);
-            } else if (i == ores) {
-                text = "View Distance: " + (int) state.maxDistance;
-            } else if (i == ores + 1) {
-                text = "FOV: " + (int) state.fovDegrees;
-            } else if (i == ores + 2) {
-                text = "Radar: " + (state.showRadar ? "ON" : "OFF");
-            } else if (i == ores + 3) {
-                text = String.format(java.util.Locale.US, "Radar Scale: %.1fx", state.radarScale);
-            } else if (i == ores + 4) {
-                text = "Tracers: " + (state.showTracers ? "ON" : "OFF");
-            } else if (i == ores + 5) {
-                text = "Vein Clustering: " + (state.groupVeins ? "ON" : "OFF");
-            } else if (i == ores + 6) {
-                text = "Alert Sound: " + (state.revealAlert ? "ON" : "OFF");
-            } else if (i == ores + 7) {
-                text = "Valuables Only (ENTER)";
-                c = new Color(120, 235, 255);
-            } else if (i == ores + 8) {
-                text = "Toggle All";
+        drawMcText(g2, "#ActiveTurks GUI", x + pad, y + 17, MC_DARK_RED, 2);
+        g2.setFont(MENU_FONT);
+        drawMcText(g2, "[INSERT/ESC] Close  [TAB] Column  [↑↓] Select  [←→/ENTER] Change",
+                x + pad, y + 33, MC_GRAY);
+
+        int leftX = x + pad;
+        int rightX = x + pad + colW + gap;
+        int startY = y + 46;
+
+        // Left Column: Ores & Structures
+        for (int i = 0; i < ores; i++) {
+            int ry = startY + i * (rowH + 3);
+            boolean sel = (menuSel == i);
+            OreDefs.OreDef d = OreDefs.ALL[i];
+            boolean on = state.isEnabled(d.id);
+
+            drawMcSlot(g2, leftX, ry, colW, rowH, sel);
+
+            // Ore color block icon
+            Color oc = colorOf(d.rgb);
+            g2.setColor(new Color(10, 10, 14, 240));
+            g2.fillRect(leftX + 6, ry + 5, 12, 12);
+            g2.setColor(oc);
+            g2.fillRect(leftX + 7, ry + 6, 10, 10);
+
+            drawMcText(g2, d.name, leftX + 24, ry + 15, on ? Color.WHITE : MC_DARK_GRAY);
+            drawMcSwitch(g2, leftX + colW - 42, ry + 4, on);
+        }
+
+        // Right Column: Settings & Presets
+        for (int j = 0; j < RIGHT_COL_ITEMS; j++) {
+            int idx = ores + j;
+            int ry = startY + j * (rowH + 3);
+            boolean sel = (menuSel == idx);
+
+            drawMcSlot(g2, rightX, ry, colW, rowH, sel);
+
+            int swX = rightX + colW - 42;
+            int slX = rightX + colW - 88;
+            int slW = 82, slH = 14;
+
+            if (j == 0) {
+                drawMcText(g2, "View Dist", rightX + 8, ry + 15, Color.WHITE);
+                double ratio = (state.maxDistance - 16.0) / (160.0 - 16.0);
+                drawMcSlider(g2, slX, ry + 4, slW, slH, ratio, MC_AQUA, (int) state.maxDistance + "m");
+            } else if (j == 1) {
+                drawMcText(g2, "Camera FOV", rightX + 8, ry + 15, Color.WHITE);
+                double ratio = (state.fovDegrees - 30.0) / (110.0 - 30.0);
+                drawMcSlider(g2, slX, ry + 4, slW, slH, ratio, MC_GOLD, (int) state.fovDegrees + "°");
+            } else if (j == 2) {
+                drawMcText(g2, "2D Radar", rightX + 8, ry + 15, state.showRadar ? Color.WHITE : MC_GRAY);
+                drawMcSwitch(g2, swX, ry + 4, state.showRadar);
+            } else if (j == 3) {
+                drawMcText(g2, "Radar Zoom", rightX + 8, ry + 15, Color.WHITE);
+                double ratio = (state.radarScale - 0.4) / (3.0 - 0.4);
+                drawMcSlider(g2, slX, ry + 4, slW, slH, ratio, MC_GREEN,
+                        String.format(java.util.Locale.US, "%.1fx", state.radarScale));
+            } else if (j == 4) {
+                drawMcText(g2, "360° Tracers", rightX + 8, ry + 15, state.showTracers ? Color.WHITE : MC_GRAY);
+                drawMcSwitch(g2, swX, ry + 4, state.showTracers);
+            } else if (j == 5) {
+                drawMcText(g2, "Vein Cluster", rightX + 8, ry + 15, state.groupVeins ? Color.WHITE : MC_GRAY);
+                drawMcSwitch(g2, swX, ry + 4, state.groupVeins);
+            } else if (j == 6) {
+                drawMcText(g2, "3D Box Fill", rightX + 8, ry + 15, state.boxFill ? Color.WHITE : MC_GRAY);
+                drawMcSwitch(g2, swX, ry + 4, state.boxFill);
+            } else if (j == 7) {
+                drawMcText(g2, "Alert Sound", rightX + 8, ry + 15, state.revealAlert ? Color.WHITE : MC_GRAY);
+                drawMcSwitch(g2, swX, ry + 4, state.revealAlert);
+            } else if (j == 8) {
+                drawMcText(g2, "★ Valuables Only [ENTER]", rightX + 8, ry + 15, MC_AQUA);
+            } else if (j == 9) {
+                drawMcText(g2, "Toggle All Ores [ENTER]", rightX + 8, ry + 15, MC_YELLOW);
             } else {
-                text = "Exit (ENTER)";
-                c = new Color(255, 120, 120);
+                drawMcText(g2, "Exit #ActiveTurks [ENTER]", rightX + 8, ry + 15, MC_BRIGHT_RED);
             }
-            if (i == menuSel) {
-                g2.setColor(new Color(90, 200, 255, 75));
-                g2.fillRect(x + 4, ry - rowH + 5, w - 8, rowH);
-            }
-            g2.setColor(c);
-            g2.drawString(text, x + 12, ry);
-            ry += rowH;
         }
     }
 
@@ -441,10 +629,11 @@ public final class OverlayWindow extends JPanel {
 
         Graphics2D g2 = (Graphics2D) g;
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        // Pixel-crisp Minecraft bitmap-style text rendering
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
 
         List<EspState.OreHit> visible = state.visibleOres();
-        drawHud(g2, visible.size());
+        drawHud(g2, visible);
 
         if (!state.hasPos) return;
 
@@ -459,78 +648,177 @@ public final class OverlayWindow extends JPanel {
 
     private static String facingName(double yaw) {
         double y = EspState.normalizeYaw(yaw);
-        if (y >= -45 && y < 45) return "South (+Z)";
-        if (y >= 45 && y < 135) return "West (-X)";
-        if (y >= -135 && y < -45) return "East (+X)";
-        return "North (-Z)";
+        if (y >= -45 && y < 45) return "S (+Z)";
+        if (y >= 45 && y < 135) return "W (-X)";
+        if (y >= -135 && y < -45) return "E (+X)";
+        return "N (-Z)";
     }
 
-    private void drawHud(Graphics2D g2, int visCount) {
+    private static final String[] DIR_ARROWS = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" };
+
+    private String relativeArrow(double tx, double tz) {
+        double yawRad = Math.PI * state.yaw / 180.0;
+        double fx = -Math.sin(yawRad), fz = Math.cos(yawRad);
+        double rx = -Math.cos(yawRad), rz = -Math.sin(yawRad);
+        double dx = tx - state.px, dz = tz - state.pz;
+        double forward = dx * fx + dz * fz;
+        double right = dx * rx + dz * rz;
+        double deg = Math.toDegrees(Math.atan2(right, forward));
+        int idx = ((int) Math.round(deg / 45.0)) & 7;
+        return DIR_ARROWS[idx];
+    }
+
+    private void drawHud(Graphics2D g2, List<EspState.OreHit> visible) {
+        int sw = getWidth();
+
+        // 1) Top-Center Bold Dark-Red #ActiveTurks Title Banner
+        if (sw > 200) {
+            String brand = "#ActiveTurks";
+            g2.setFont(TITLE_FONT);
+            FontMetrics tfm = g2.getFontMetrics();
+            int bw = tfm.stringWidth(brand) + 28;
+            int bh = tfm.getHeight() + 8;
+            int bx = (sw - bw) / 2;
+            int by = 8;
+            drawMcTooltipBox(g2, bx, by, bw, bh,
+                    new Color(14, 2, 6, 232),
+                    new Color(165, 12, 18, 235),
+                    new Color(80, 4, 8, 235));
+            int tx = bx + (bw - tfm.stringWidth(brand)) / 2;
+            int ty = by + tfm.getAscent() + 4;
+            // Deep crimson pixel outline + drop shadow + bold dark red foreground
+            g2.setColor(new Color(20, 0, 0, 245));
+            g2.drawString(brand, tx + 2, ty + 2);
+            g2.drawString(brand, tx - 1, ty);
+            g2.drawString(brand, tx + 1, ty);
+            g2.drawString(brand, tx, ty - 1);
+            g2.drawString(brand, tx, ty + 1);
+            g2.setColor(MC_DARK_RED);
+            g2.drawString(brand, tx, ty);
+        }
+
+        // 2) Top-Left Compact Minecraft Tooltip HUD
         List<EspState.OreHit> all = state.ores;
-        int cDia = 0, cGold = 0, cIron = 0, cCoal = 0, cRed = 0, cLava = 0, cSpw = 0;
+        int cDia = 0, cGold = 0, cEmr = 0, cIron = 0, cLava = 0, cSpw = 0, cChest = 0;
         for (EspState.OreHit o : all) {
             switch (o.def.id) {
-                case 56: cDia++; break;
-                case 14: cGold++; break;
-                case 11: cLava++; break;
-                case 52: cSpw++; break;
-                case 15: cIron++; break;
-                case 16: cCoal++; break;
-                case 73: case 74: cRed++; break;
+                case 56:  cDia++; break;
+                case 14:  cGold++; break;
+                case 129: cEmr++; break;
+                case 11:  cLava++; break;
+                case 52:  cSpw++; break;
+                case 54:  cChest++; break;
+                case 15:  cIron++; break;
             }
         }
-        String yHint = "";
-        if (state.hasPos && state.py <= 60.0) {
-            int iy = (int) Math.floor(state.py);
-            if (iy >= 9 && iy <= 13) yHint = " [Diamond Level]";
-            else if (iy > 13) yHint = " [Y11:-" + (iy - 11) + "]";
+
+        // Find nearest valuable target (Diamond > Emerald > Spawner > Gold > Lava Lake)
+        EspState.OreHit nearestVal = null;
+        double nearestD2 = Double.POSITIVE_INFINITY;
+        int bestPri = 99;
+        double eyeY = state.py + EspState.EYE_HEIGHT;
+        for (EspState.OreHit o : visible) {
+            int id = o.def.id;
+            int pri = (id == 56) ? 0 : (id == 129) ? 1 : (id == 52) ? 2 : (id == 14) ? 3 : (id == 11) ? 4 : -1;
+            if (pri < 0 || pri > bestPri) continue;
+            double dx = (o.x + 0.5) - state.px, dy = (o.y + 0.5) - eyeY, dz = (o.z + 0.5) - state.pz;
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (pri < bestPri || d2 < nearestD2) {
+                bestPri = pri;
+                nearestD2 = d2;
+                nearestVal = o;
+            }
         }
-        String info = String.format(
-                "#ACTIVETURKS | X:%.1f Y:%.1f%s Z:%.1f | %s | %d/%dHz | Visible:%d/%d (Dia:%d Gold:%d Lava:%d Spw:%d Iron:%d)",
-                state.px, state.py, yHint, state.pz, facingName(state.yaw),
-                state.actualFps, state.monitorHz,
-                visCount, all.size(), cDia, cGold, cLava, cSpw, cIron);
+
         g2.setFont(HUD_FONT);
         FontMetrics fm = g2.getFontMetrics();
-        int w = fm.stringWidth(info) + 14;
-        int h = fm.getHeight() + 6;
-        int x = 12, y = 12;
-        g2.setColor(new Color(10, 12, 18, 175));
-        g2.fillRoundRect(x, y, w, h, 6, 6);
-        g2.setColor(new Color(90, 200, 255, 220));
-        g2.drawRoundRect(x, y, w, h, 6, 6);
-        g2.setColor(new Color(240, 245, 255, 240));
-        g2.drawString(info, x + 7, y + fm.getAscent() + 3);
+        String posLine = String.format(java.util.Locale.US, "XYZ: %.1f / %.1f / %.1f  [%s]",
+                state.px, state.py, state.pz, facingName(state.yaw));
+        String yTag = "";
+        Color yCol = MC_GRAY;
+        if (state.hasPos && state.py <= 60.0) {
+            int iy = (int) Math.floor(state.py);
+            if (iy >= 9 && iy <= 13) { yTag = "  [DIAMOND LV]"; yCol = MC_AQUA; }
+            else if (iy > 13) { yTag = "  [Y11:-" + (iy - 11) + "]"; yCol = MC_YELLOW; }
+        }
+        String hzTag = String.format("  %d/%dHz", state.actualFps, state.monitorHz);
+
+        String row2 = String.format("Dia:%d  Gold:%d  Emr:%d  Spw:%d  Chest:%d  Lava:%d  Iron:%d",
+                cDia, cGold, cEmr, cSpw, cChest, cLava, cIron);
+        String targetTag = "";
+        if (nearestVal != null) {
+            double d = Math.sqrt(nearestD2);
+            targetTag = String.format(java.util.Locale.US, "   ★ %s %.1fm %s",
+                    nearestVal.def.name, d, relativeArrow(nearestVal.x + 0.5, nearestVal.z + 0.5));
+        }
+
+        int w1 = fm.stringWidth(posLine + yTag + hzTag) + 18;
+        int w2 = fm.stringWidth(row2 + targetTag) + 18;
+        int cardW = Math.max(w1, w2);
+        int cardH = 44;
+        int x = 12, y = 10;
+
+        drawMcTooltipBox(g2, x, y, cardW, cardH);
+
+        int cx = x + 9;
+        int ry1 = y + 16;
+        drawMcText(g2, posLine, cx, ry1, Color.WHITE);
+        cx += fm.stringWidth(posLine);
+        if (!yTag.isEmpty()) {
+            drawMcText(g2, yTag, cx, ry1, yCol);
+            cx += fm.stringWidth(yTag);
+        }
+        drawMcText(g2, hzTag, cx, ry1, MC_GREEN);
+
+        // Row 2: color-coded chips
+        int cx2 = x + 9;
+        int ry2 = y + 34;
+        int[] chipIds = { 56, 14, 129, 52, 54, 11, 15 };
+        String[] chipLabels = {
+            "Dia:" + cDia, "Gold:" + cGold, "Emr:" + cEmr,
+            "Spw:" + cSpw, "Ch:" + cChest, "Lava:" + cLava, "Ir:" + cIron
+        };
+        for (int i = 0; i < chipIds.length; i++) {
+            OreDefs.OreDef d = OreDefs.byId(chipIds[i]);
+            Color cc = d != null ? colorOf(d.rgb) : Color.WHITE;
+            drawMcText(g2, chipLabels[i], cx2, ry2, cc);
+            cx2 += fm.stringWidth(chipLabels[i] + "  ");
+        }
+        if (nearestVal != null) {
+            drawMcText(g2, targetTag.trim(), cx2, ry2, colorOf(nearestVal.def.rgb));
+        }
 
         String alert = state.alertText;
         if (alert != null && System.currentTimeMillis() < state.alertUntilMs) {
-            int aw = fm.stringWidth(alert) + 18;
-            int ay = y + h + 6;
+            int aw = fm.stringWidth(alert) + 20;
+            int ay = y + cardH + 6;
             Color ac = colorOf(state.alertRgb);
-            g2.setColor(new Color(18, 22, 32, 225));
-            g2.fillRoundRect(x, ay, aw, h, 6, 6);
-            g2.setColor(ac);
-            g2.drawRoundRect(x, ay, aw, h, 6, 6);
-            g2.drawString(alert, x + 9, ay + fm.getAscent() + 3);
+            drawMcTooltipBox(g2, x, ay, aw, 24, MC_BG_OBSIDIAN, ac, ac.darker());
+            drawMcText(g2, alert, x + 10, ay + 16, ac);
         }
     }
 
     private static final class ProjectedBox {
         final Path2D.Float wireframe;
+        final Path2D.Float faces;
         final float minX, maxX, minY, maxY;
         final float dist;
         final Color color;
         final String name;
+        final int oreId;
 
-        ProjectedBox(Path2D.Float wireframe, float minX, float maxX, float minY, float maxY,
-                     Color color, String name, float dist) {
+        ProjectedBox(Path2D.Float wireframe, Path2D.Float faces,
+                     float minX, float maxX, float minY, float maxY,
+                     Color color, String name, int oreId, float dist) {
             this.wireframe = wireframe;
+            this.faces = faces;
             this.minX = minX;
             this.maxX = maxX;
             this.minY = minY;
             this.maxY = maxY;
             this.color = color;
             this.name = name;
+            this.oreId = oreId;
             this.dist = dist;
         }
     }
@@ -541,6 +829,10 @@ public final class OverlayWindow extends JPanel {
 
     private static boolean isTracerId(int id) {
         return id == 56 || id == 129 || id == 14 || id == 52;
+    }
+
+    private static boolean isImportantId(int id) {
+        return id == 56 || id == 129 || id == 14 || id == 52 || id == 54 || id == 11;
     }
 
     private static final class OreVein {
@@ -641,6 +933,7 @@ public final class OverlayWindow extends JPanel {
         List<OreVein> veins = buildVeins(ores);
         List<ProjectedBox> boxes = new ArrayList<>(veins.size());
         double[] cx = new double[8], cy = new double[8], cz = new double[8];
+        float[] scX = new float[8], scY = new float[8];
 
         if (state.showTracers) {
             int tracerCnt = 0;
@@ -673,6 +966,8 @@ public final class OverlayWindow extends JPanel {
             }
         }
 
+        boolean doFill = state.boxFill;
+
         for (OreVein v : veins) {
             double dcx = (v.minX + v.maxX) * 0.5 - state.px;
             double dcy = (v.minY + v.maxY) * 0.5 - eyeY;
@@ -682,6 +977,7 @@ public final class OverlayWindow extends JPanel {
             float dist = (float) Math.sqrt(dist2);
 
             boolean anyFront = false;
+            boolean allFront = true;
             for (int c = 0; c < 8; c++) {
                 double wx = ((c & 1) != 0 ? v.maxX : v.minX) - state.px;
                 double wy = ((c & 2) != 0 ? v.maxY : v.minY) - eyeY;
@@ -689,7 +985,13 @@ public final class OverlayWindow extends JPanel {
                 cx[c] = wx * rx + wz * rz;
                 cy[c] = wx * ux + wy * uy + wz * uz;
                 cz[c] = wx * fx + wy * fy + wz * fz;
-                if (cz[c] > Z_NEAR) anyFront = true;
+                if (cz[c] > Z_NEAR) {
+                    anyFront = true;
+                    scX[c] = (float) (halfW + cx[c] * scale / cz[c]);
+                    scY[c] = (float) (halfH - cy[c] * scale / cz[c]);
+                } else {
+                    allFront = false;
+                }
             }
             if (!anyFront) continue;
 
@@ -736,12 +1038,23 @@ public final class OverlayWindow extends JPanel {
             }
 
             if (drawnEdges == 0) continue;
-            // Check intersection with viewport bounds
             if (maxX < -200 || minX > sw + 200 || maxY < -200 || minY > sh + 200) continue;
 
+            Path2D.Float facePath = null;
+            if (doFill && allFront && dist <= 48f) {
+                facePath = new Path2D.Float();
+                for (int[] f : CUBE_FACES) {
+                    facePath.moveTo(scX[f[0]], scY[f[0]]);
+                    facePath.lineTo(scX[f[1]], scY[f[1]]);
+                    facePath.lineTo(scX[f[2]], scY[f[2]]);
+                    facePath.lineTo(scX[f[3]], scY[f[3]]);
+                    facePath.closePath();
+                }
+            }
+
             String labelName = v.count > 1 ? (v.def.name + " x" + v.count) : v.def.name;
-            boxes.add(new ProjectedBox(path, minX, maxX, minY, maxY,
-                    colorOf(v.def.rgb), labelName, dist));
+            boxes.add(new ProjectedBox(path, facePath, minX, maxX, minY, maxY,
+                    colorOf(v.def.rgb), labelName, v.def.id, dist));
         }
 
         // Draw far boxes first so closer boxes stay on top (Painter's Algorithm)
@@ -749,37 +1062,68 @@ public final class OverlayWindow extends JPanel {
 
         for (ProjectedBox b : boxes) {
             Color c = b.color;
-            // Scale stroke thickness with distance (1.2px -> 3.0px)
+            if (b.faces != null) {
+                int fillAlpha = isImportantId(b.oreId) ? 24 : 11;
+                g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), fillAlpha));
+                g2.fill(b.faces);
+            }
+
             float strokeW = (float) clamp(3.0 - b.dist * 0.04, 1.2, 3.0);
             int alpha = (int) clamp(245 - b.dist * 1.2, 150, 245);
 
             // Outer dark outline for contrast
             g2.setStroke(new BasicStroke(strokeW + 1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.setColor(new Color(0, 0, 0, 110));
+            g2.setColor(new Color(0, 0, 0, 125));
             g2.draw(b.wireframe);
 
             // Main 3D wireframe box
             g2.setStroke(new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
             g2.draw(b.wireframe);
+        }
 
-            if (b.dist <= 36f || b.name.startsWith("Lava") || b.name.startsWith("Diamond") || b.name.startsWith("Spawner")) {
-                String distStr = b.dist < 10f
-                        ? String.format(java.util.Locale.US, "%.1fm", b.dist)
-                        : ((int) Math.round(b.dist) + "m");
-                String label = b.name + " " + distStr;
-                g2.setFont(LABEL_FONT);
-                FontMetrics fm = g2.getFontMetrics();
-                int tw = fm.stringWidth(label);
-                float cxScreen = clampFloat((b.minX + b.maxX) * 0.5f, 40f, sw - 40f);
-                float ly = clampFloat(b.maxY + 3f, 24f, sh - 20f);
-                float lx = cxScreen - tw * 0.5f;
+        // Smart anti-overlapping Minecraft tooltip labels (closest & highest priority first)
+        g2.setFont(LABEL_FONT);
+        FontMetrics fm = g2.getFontMetrics();
+        List<int[]> placedLabels = new ArrayList<>(32);
+        for (int idx = boxes.size() - 1; idx >= 0; idx--) {
+            ProjectedBox b = boxes.get(idx);
+            boolean imp = isImportantId(b.oreId);
+            if (!imp && b.dist > 20f) continue;
+            if (!imp && placedLabels.size() >= 18) continue;
 
-                g2.setColor(new Color(8, 10, 14, 185));
-                g2.fillRoundRect((int) lx - 4, (int) ly - 1, tw + 8, fm.getHeight() + 1, 4, 4);
-                g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 255));
-                g2.drawString(label, lx, ly + fm.getAscent() - 1);
+            String distStr = b.dist < 10f
+                    ? String.format(java.util.Locale.US, "%.1fm", b.dist)
+                    : ((int) Math.round(b.dist) + "m");
+            String label = b.name + " " + distStr;
+            int tw = fm.stringWidth(label);
+            int boxW = tw + 10;
+            int boxH = fm.getHeight() + 3;
+
+            int lx = (int) clampFloat((b.minX + b.maxX) * 0.5f - boxW * 0.5f, 12f, sw - boxW - 12f);
+            int ly = (int) clampFloat(b.maxY + 3f, 36f, sh - boxH - 12f);
+
+            // Nudge vertically if overlapping an existing closer label
+            for (int tries = 0; tries < 3; tries++) {
+                boolean hit = false;
+                for (int[] r : placedLabels) {
+                    if (lx < r[0] + r[2] && lx + boxW > r[0] && ly < r[1] + r[3] && ly + boxH > r[1]) {
+                        ly = r[1] + r[3] + 2;
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) break;
             }
+            if (ly + boxH > sh - 8) continue;
+            placedLabels.add(new int[]{ lx, ly, boxW, boxH });
+
+            Color c = b.color;
+            drawMcTooltipBox(g2, lx, ly, boxW, boxH,
+                    new Color(14, 0, 14, 205),
+                    new Color(c.getRed(), c.getGreen(), c.getBlue(), 165),
+                    new Color(c.getRed() / 2, c.getGreen() / 2, c.getBlue() / 2, 165));
+            drawMcText(g2, label, lx + 5, ly + fm.getAscent() + 1, c);
         }
     }
 
@@ -791,16 +1135,37 @@ public final class OverlayWindow extends JPanel {
         double yawRad = Math.PI * state.yaw / 180.0;
         double cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
 
-        g2.setColor(new Color(8, 8, 12, 160));
+        // Obsidian radar disc
+        g2.setColor(new Color(12, 2, 14, 195));
         g2.fill(new Ellipse2D.Double(cx - RADAR_RADIUS, cy - RADAR_RADIUS, RADAR_RADIUS * 2.0, RADAR_RADIUS * 2.0));
-        g2.setColor(new Color(255, 255, 255, 90));
+
+        // FOV View Cone (pointing straight up = 90 deg in Java2D Arc2D)
+        double fov = clamp(state.fovDegrees, 30, 110);
+        Arc2D.Double cone = new Arc2D.Double(
+                cx - RADAR_RADIUS, cy - RADAR_RADIUS,
+                RADAR_RADIUS * 2.0, RADAR_RADIUS * 2.0,
+                90.0 - fov * 0.5, fov, Arc2D.PIE);
+        g2.setColor(new Color(180, 30, 40, 34));
+        g2.fill(cone);
+        g2.setColor(new Color(220, 60, 60, 85));
         g2.setStroke(THIN);
+        g2.draw(cone);
+
+        // Range rings
+        g2.setColor(new Color(255, 255, 255, 55));
         for (double r : new double[]{ RADAR_RADIUS / 3.0, 2 * RADAR_RADIUS / 3.0 })
             g2.draw(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-        g2.setColor(new Color(255, 255, 255, 160));
+
+        // Double beveled dark-red/obsidian outer rim
+        g2.setStroke(new BasicStroke(2.4f));
+        g2.setColor(new Color(12, 0, 12, 235));
+        g2.draw(new Ellipse2D.Double(cx - RADAR_RADIUS - 1, cy - RADAR_RADIUS - 1,
+                (RADAR_RADIUS + 1) * 2.0, (RADAR_RADIUS + 1) * 2.0));
         g2.setStroke(THICK);
+        g2.setColor(MC_BORDER_TOP);
         g2.draw(new Ellipse2D.Double(cx - RADAR_RADIUS, cy - RADAR_RADIUS, RADAR_RADIUS * 2.0, RADAR_RADIUS * 2.0));
 
+        // Ore blips (crisp pixel squares for Minecraft aesthetic)
         int radarCount = 0;
         for (EspState.OreHit ore : ores) {
             if (radarCount++ >= MAX_MARKERS) break;
@@ -813,16 +1178,39 @@ public final class OverlayWindow extends JPanel {
             double d = Math.sqrt(dx * dx + dz * dz);
             float px2 = sx, py2 = sy;
             if (d > rangeBlocks) {
-                float k = (float) (RADAR_RADIUS / (d * scale));
+                float k = (float) ((RADAR_RADIUS - 6) / (d * scale));
                 px2 = cx + (sx - cx) * k;
                 py2 = cy + (sy - cy) * k;
             }
             Color c = colorOf(ore.def.rgb);
-            g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), d > rangeBlocks ? 95 : 235));
-            int size = ore.def.id == 56 ? 6 : 4;
-            g2.fill(new Ellipse2D.Float(px2 - size / 2f, py2 - size / 2f, size, size));
+            int size = (ore.def.id == 56 || ore.def.id == 52) ? 6 : 4;
+            int bx = Math.round(px2 - size / 2f);
+            int by = Math.round(py2 - size / 2f);
+            g2.setColor(new Color(0, 0, 0, d > rangeBlocks ? 110 : 220));
+            g2.fillRect(bx - 1, by - 1, size + 2, size + 2);
+            g2.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), d > rangeBlocks ? 115 : 245));
+            g2.fillRect(bx, by, size, size);
         }
 
+        // Rotating Cardinal Compass Letters (N, E, S, W)
+        g2.setFont(LABEL_FONT);
+        FontMetrics fm = g2.getFontMetrics();
+        String[] cardinals = { "S", "W", "N", "E" };
+        double[] cardAngles = { 0.0, 90.0, 180.0, -90.0 };
+        double compR = RADAR_RADIUS - 11.0;
+        for (int i = 0; i < 4; i++) {
+            double relRad = Math.toRadians(cardAngles[i] - state.yaw);
+            int lx = (int) Math.round(cx + Math.sin(relRad) * compR - fm.stringWidth(cardinals[i]) / 2.0);
+            int ly = (int) Math.round(cy - Math.cos(relRad) * compR + fm.getAscent() / 2.0 - 1);
+            Color cc = cardinals[i].equals("N") ? MC_BRIGHT_RED : MC_GRAY;
+            drawMcText(g2, cardinals[i], lx, ly, cc);
+        }
+
+        // Player arrow at radar center
+        g2.setColor(Color.BLACK);
+        int[] axOut = { cx, cx - 6, cx, cx + 6 };
+        int[] ayOut = { cy - 8, cy + 7, cy + 4, cy + 7 };
+        g2.fillPolygon(axOut, ayOut, 4);
         g2.setColor(Color.WHITE);
         int[] ax = { cx, cx - 5, cx, cx + 5 };
         int[] ay = { cy - 7, cy + 6, cy + 3, cy + 6 };
@@ -838,6 +1226,7 @@ public final class OverlayWindow extends JPanel {
             if (counted++ >= MAX_MARKERS) break;
             counts.merge(o.def.name, 1, Integer::sum);
         }
+        if (counts.isEmpty()) return;
 
         List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
         entries.sort((a, b) -> {
@@ -851,22 +1240,32 @@ public final class OverlayWindow extends JPanel {
 
         g2.setFont(LEGEND_FONT);
         FontMetrics fm = g2.getFontMetrics();
-        int y = cy - RADAR_RADIUS - 18 - entries.size() * 16;
+        int rowH = 16;
+        int maxW = fm.stringWidth("NEARBY TARGETS") + 20;
+        for (Map.Entry<String, Integer> e : entries) {
+            int w = fm.stringWidth(e.getKey() + " x" + e.getValue()) + 26;
+            if (w > maxW) maxW = w;
+        }
+        int boxH = (entries.size() + 1) * rowH + 10;
+        int lx = cx - RADAR_RADIUS;
+        int ly = cy - RADAR_RADIUS - boxH - 8;
+
+        drawMcTooltipBox(g2, lx, ly, maxW, boxH);
+        drawMcText(g2, "NEARBY TARGETS", lx + 8, ly + 15, MC_GOLD);
+
+        int y = ly + 16 + rowH;
         for (Map.Entry<String, Integer> e : entries) {
             Color c = null;
             for (EspState.OreHit o : ores) {
                 if (o.def.name.equals(e.getKey())) { c = colorOf(o.def.rgb); break; }
             }
             if (c == null) continue;
-            String line = e.getKey() + " x" + e.getValue();
-            int w = fm.stringWidth(line);
-            g2.setColor(new Color(0, 0, 0, 200));
-            g2.fillRect(cx - RADAR_RADIUS + 2, y - 1, w + 8, fm.getHeight() + 2);
+            g2.setColor(new Color(10, 10, 14, 240));
+            g2.fillRect(lx + 7, y - 10, 10, 10);
             g2.setColor(c);
-            g2.fillRect(cx - RADAR_RADIUS + 4, y + 3, 8, 8);
-            g2.setColor(new Color(255, 255, 255, 230));
-            g2.drawString(line, cx - RADAR_RADIUS + 16, y + fm.getAscent());
-            y += 16;
+            g2.fillRect(lx + 8, y - 9, 8, 8);
+            drawMcText(g2, e.getKey() + " x" + e.getValue(), lx + 22, y - 1, Color.WHITE);
+            y += rowH;
         }
     }
 

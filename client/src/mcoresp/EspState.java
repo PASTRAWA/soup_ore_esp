@@ -21,6 +21,7 @@ public final class EspState {
     public volatile boolean showEsp = true;
     public volatile boolean showTracers = true;
     public volatile boolean groupVeins = true;
+    public volatile boolean boxFill = true;
     public volatile boolean revealAlert = false;
     public volatile int monitorHz = detectDefaultHz();
     public volatile int actualFps;
@@ -29,6 +30,13 @@ public final class EspState {
     public volatile long alertUntilMs;
     public volatile double fovDegrees = 70;     // MC FOV setting
     public static final double EYE_HEIGHT = 1.62;
+
+    private static final java.io.File CONFIG_FILE = new java.io.File(
+            System.getProperty("user.home", "."), ".activeturks.properties");
+
+    public EspState() {
+        loadConfig();
+    }
 
     /**
      * Minecraft 1.8.9 EntityRenderer + Entity.setAngles formula:
@@ -77,10 +85,12 @@ public final class EspState {
         java.util.Set<Integer> next = new java.util.HashSet<>(enabledIds);
         if (on) next.add(id); else next.remove(id);
         enabledIds = next;
+        saveConfig();
     }
 
     public void setAllOres(boolean on) {
         enabledIds = on ? allIds() : new java.util.HashSet<>();
+        saveConfig();
     }
 
     public void setValuablePreset() {
@@ -88,6 +98,67 @@ public final class EspState {
         next.add(56); next.add(14); next.add(129);
         next.add(11); next.add(52); next.add(54);
         enabledIds = next;
+        saveConfig();
+    }
+
+    public void loadConfig() {
+        if (!CONFIG_FILE.isFile()) return;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(CONFIG_FILE)) {
+            java.util.Properties p = new java.util.Properties();
+            p.load(in);
+            maxDistance = parseDouble(p.getProperty("maxDistance"), maxDistance, 16, 160);
+            fovDegrees = parseDouble(p.getProperty("fovDegrees"), fovDegrees, 30, 110);
+            radarScale = parseDouble(p.getProperty("radarScale"), radarScale, 0.4, 3.0);
+            showRadar = Boolean.parseBoolean(p.getProperty("showRadar", String.valueOf(showRadar)));
+            showEsp = Boolean.parseBoolean(p.getProperty("showEsp", String.valueOf(showEsp)));
+            showTracers = Boolean.parseBoolean(p.getProperty("showTracers", String.valueOf(showTracers)));
+            groupVeins = Boolean.parseBoolean(p.getProperty("groupVeins", String.valueOf(groupVeins)));
+            boxFill = Boolean.parseBoolean(p.getProperty("boxFill", String.valueOf(boxFill)));
+            revealAlert = Boolean.parseBoolean(p.getProperty("revealAlert", String.valueOf(revealAlert)));
+            String oresStr = p.getProperty("enabledIds");
+            if (oresStr != null) {
+                java.util.Set<Integer> next = new java.util.HashSet<>();
+                for (String part : oresStr.split(",")) {
+                    String s = part.trim();
+                    if (!s.isEmpty()) {
+                        try { next.add(Integer.parseInt(s)); } catch (NumberFormatException ignore) { }
+                    }
+                }
+                enabledIds = next;
+            }
+        } catch (Throwable ignore) { }
+    }
+
+    public void saveConfig() {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(CONFIG_FILE)) {
+            java.util.Properties p = new java.util.Properties();
+            p.setProperty("maxDistance", String.valueOf(maxDistance));
+            p.setProperty("fovDegrees", String.valueOf(fovDegrees));
+            p.setProperty("radarScale", String.format(java.util.Locale.US, "%.2f", radarScale));
+            p.setProperty("showRadar", String.valueOf(showRadar));
+            p.setProperty("showEsp", String.valueOf(showEsp));
+            p.setProperty("showTracers", String.valueOf(showTracers));
+            p.setProperty("groupVeins", String.valueOf(groupVeins));
+            p.setProperty("boxFill", String.valueOf(boxFill));
+            p.setProperty("revealAlert", String.valueOf(revealAlert));
+            StringBuilder sb = new StringBuilder();
+            for (Integer id : enabledIds) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(id);
+            }
+            p.setProperty("enabledIds", sb.toString());
+            p.store(out, "#ActiveTurks Config");
+        } catch (Throwable ignore) { }
+    }
+
+    private static double parseDouble(String s, double def, double min, double max) {
+        if (s == null) return def;
+        try {
+            double v = Double.parseDouble(s.trim());
+            return Double.isFinite(v) ? Math.max(min, Math.min(max, v)) : def;
+        } catch (NumberFormatException e) {
+            return def;
+        }
     }
 
     /** Parsed ore hit entry. */
